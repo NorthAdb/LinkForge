@@ -105,7 +105,7 @@ run_dual_relay() {
   wait_for 25 consumed 1
   assert_sql "SELECT COUNT(*) FROM lf_consumed_event WHERE event_id='$event'" 1
   assert_sql "SELECT COUNT(*) FROM lf_click_log WHERE COALESCE(event_id,CONCAT('log-',id))='$event' AND link_version=1 AND BINARY variant='A'" 1
-  assert_sql "SELECT clicks FROM lf_click_dim_daily WHERE code='$code' AND dim_type='variant' AND BINARY dim_value='A'" 1
+  assert_sql "SELECT clicks FROM lf_click_dim_daily WHERE link_id=(SELECT id FROM lf_short_link WHERE code='$code') AND dim_type='variant' AND BINARY dim_value='A'" 1
   assert_sql "SELECT COUNT(*) FROM lf_webhook_delivery WHERE event_id='evt_$event' AND status='PENDING'" 1
   DRIVER_BASE_URL=http://app-b:8080 driver scrape linkforge_outbox_sent_total | tee "$output/survivor-sent.metrics" | grep -E ' +1\.0$'
 
