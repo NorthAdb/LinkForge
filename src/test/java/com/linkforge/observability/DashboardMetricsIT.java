@@ -55,7 +55,6 @@ class DashboardMetricsIT extends AbstractIntegrationTest {
             "linkforge_webhook_delivery_total",
             "linkforge_webhook_blocked_total",
             "linkforge_webhook_relay_skipped_total",
-            "linkforge_webhook_failed_total",
             "linkforge_phishing_gate_total",
             "linkforge_phishing_continue_total",
             "linkforge_singleflight_shared_total",

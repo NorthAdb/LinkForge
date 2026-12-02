@@ -71,6 +71,7 @@ services:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./ops/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/observability/backlog.rules.yml:/etc/prometheus/backlog.rules.yml:ro
       - ./ops/observability/scrape-token:/etc/linkforge/scrape-token:ro
       - linkforge_prometheus_data:/prometheus
 

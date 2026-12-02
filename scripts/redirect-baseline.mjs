@@ -5,6 +5,41 @@ const [action, code, method, requested = '1500', parallelism = '10'] = process.a
 const base = process.env.BASE_URL ?? 'http://app:8080';
 const location = 'https://example.com/redirect-baseline';
 
+const loadTargets = [base, process.env.BASE_URL_B].filter(Boolean);
+const hikariMetrics = [
+  'hikaricp_connections_acquire_seconds_count',
+  'hikaricp_connections_acquire_seconds_sum',
+  'hikaricp_connections_pending'
+];
+const measuredMetrics = new Set([
+  ...hikariMetrics,
+  'linkforge_singleflight_loads_total',
+  'linkforge_singleflight_shared_total',
+  'linkforge_singleflight_timeout_total'
+]);
+
+async function measureEndpoints() {
+  return Promise.all(loadTargets.map(async target => {
+    const response = await fetch(target + '/actuator/prometheus', {
+      headers: { authorization: 'Bearer ' + process.env.LINKFORGE_BOOTSTRAP_PASSWORD },
+      signal: AbortSignal.timeout(5_000)
+    });
+    assert.equal(response.status, 200, 'metric scrape: ' + target);
+    const metrics = {};
+    for (const line of (await response.text()).split('\n')) {
+      const match = line.match(/^([^ {]+)(?:\{[^}]*\})?\s+(\S+)$/);
+      if (match && measuredMetrics.has(match[1])) {
+        metrics[match[1]] = (metrics[match[1]] ?? 0) + Number(match[2]);
+      }
+    }
+    for (const required of hikariMetrics) {
+      assert(Number.isFinite(metrics[required]), 'missing Hikari sample: ' + required);
+    }
+    return metrics;
+  }));
+}
+
+
 async function api(path, data, token) {
   const headers = token ? { authorization: `Bearer ${token}` } : {};
   if (data) headers['content-type'] = 'application/json';
@@ -48,6 +83,13 @@ if (action === 'create') {
   const report = await api(`/api/links/${code}/stats?days=1`, null, await login());
   assert.equal(report.totalClicks, Number(method));
   console.log(`report totalClicks=${report.totalClicks}`);
+} else if (action === 'alert') {
+  const response = await fetch(base + '/api/v1/alerts', { signal: AbortSignal.timeout(5_000) });
+  assert.equal(response.status, 200);
+  const { alerts } = (await response.json()).data;
+  const found = alerts.find(alert => alert.labels.alertname === code && alert.state === 'firing');
+  if (!found) process.exit(1);
+  console.log(JSON.stringify(found));
 } else if (action === 'scrape') {
   const response = await fetch(base + '/actuator/prometheus', {
     headers: { authorization: `Bearer ${process.env.LINKFORGE_BOOTSTRAP_PASSWORD}` },
@@ -66,13 +108,25 @@ if (action === 'create') {
   const samples = [];
   const errors = {};
   let issued = 0;
+  const measuring = process.env.MEASURE_POOL === '1';
+  const poolBefore = measuring ? await measureEndpoints() : [];
+  let poolPendingPeaks = poolBefore.map(row => row.hikaricp_connections_pending);
+  let sampleInProgress;
+  let sampleError;
+  const sampler = measuring ? setInterval(() => {
+    if (sampleInProgress) return;
+    sampleInProgress = measureEndpoints().then(rows => {
+      poolPendingPeaks = rows.map((row, index) =>
+        Math.max(poolPendingPeaks[index], row.hikaricp_connections_pending));
+    }).catch(error => { sampleError = error; }).finally(() => { sampleInProgress = undefined; });
+  }, 100) : undefined;
   const start = performance.now();
   await Promise.all(Array.from({ length: concurrency }, async () => {
     while (issued < total) {
-      issued++;
+      const target = loadTargets[issued++ % loadTargets.length];
       const before = performance.now();
       try {
-        const response = await fetch(`${base}/r/${code}`, {
+        const response = await fetch(`${target}/r/${code}`, {
           method, redirect: 'manual', signal: AbortSignal.timeout(10_000)
         });
         await response.arrayBuffer();
@@ -86,12 +140,30 @@ if (action === 'create') {
     }
   }));
   const elapsedMs = performance.now() - start;
+  clearInterval(sampler);
+  await sampleInProgress;
+  if (sampleError) throw sampleError;
+  const poolAfter = measuring ? await measureEndpoints() : [];
+  const pool = poolAfter.map((row, index) => {
+    const delta = metric => (row[metric] ?? 0) - (poolBefore[index][metric] ?? 0);
+    const acquisitions = delta('hikaricp_connections_acquire_seconds_count');
+    const acquisitionMs = 1000 * delta('hikaricp_connections_acquire_seconds_sum');
+    return {
+      acquisitions, acquisitionMs: Number(acquisitionMs.toFixed(3)),
+      meanAcquireMs: acquisitions ? Number((acquisitionMs / acquisitions).toFixed(3)) : null,
+      pendingPeakSampled: Math.max(poolPendingPeaks[index], row.hikaricp_connections_pending),
+      singleflightLoads: delta('linkforge_singleflight_loads_total'),
+      singleflightShared: delta('linkforge_singleflight_shared_total'),
+      singleflightTimeouts: delta('linkforge_singleflight_timeout_total')
+    };
+  });
   samples.sort((a, b) => a - b);
   const percentile = p => samples[Math.ceil(samples.length * p) - 1]?.toFixed(2);
   console.log(JSON.stringify({
     method, total, concurrency, valid: samples.length, errors,
     elapsedMs: elapsedMs.toFixed(2), p95Ms: percentile(0.95), p99Ms: percentile(0.99),
-    validPerSecond: (samples.length * 1_000 / elapsedMs).toFixed(2)
+    validPerSecond: (samples.length * 1_000 / elapsedMs).toFixed(2),
+    ...(measuring && { pool })
   }));
   assert.equal(samples.length, total);
 }

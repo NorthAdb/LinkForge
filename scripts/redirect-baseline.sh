@@ -4,7 +4,7 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
-jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console|reconcile]}
+jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console|reconcile|relay|slow]}
 commit=${2:?Record the source commit}
 profile=${3:-dev}
 mode=benchmark
@@ -12,6 +12,8 @@ case "$profile" in
   prod-smoke) mode=smoke; profile=prod ;;
   console) mode=console; profile=dev ;;
   reconcile) mode=reconcile; profile=dev ;;
+  relay) mode=relay; profile=dev ;;
+  slow) mode=slow; profile=dev ;;
 esac
 [[ -f "$jar" && "$profile" =~ ^(dev|prod)$ ]]
 if command -v cygpath >/dev/null; then jar=$(cygpath -aw "$jar"); fi
@@ -20,6 +22,8 @@ mysql="$stack-mysql"
 redis="$stack-redis"
 broker="$stack-rabbit"
 app="$stack-app"
+app_b="$stack-app-b"
+prometheus="$stack-prometheus"
 java_image=${JAVA_IMAGE:-eclipse-temurin:17-jre}
 node_image=${NODE_IMAGE:-node:22.23.5-bookworm-slim}
 password=local-isolated-fixture-only
@@ -29,10 +33,14 @@ concurrency=${CONCURRENCY:-10}
 
 cleanup() {
   local code=$?
-  if (( code != 0 )) && docker container inspect "$app" >/dev/null 2>&1; then
-    docker logs --tail 40 "$app" 2>&1 || true
+  if (( code != 0 )); then
+    for container in "$app" "$app_b" "$prometheus"; do
+      if docker container inspect "$container" >/dev/null 2>&1; then
+        docker logs --tail 40 "$container" 2>&1 || true
+      fi
+    done
   fi
-  docker rm -f -v "$app" "$broker" "$redis" "$mysql" >/dev/null 2>&1 || true
+  docker rm -f -v "$app" "$app_b" "$prometheus" "$broker" "$redis" "$mysql" >/dev/null 2>&1 || true
   docker network rm "$stack" >/dev/null 2>&1 || true
 }
 docker network create "$stack" >/dev/null
@@ -48,7 +56,9 @@ docker run -d --name "$broker" --network "$stack" --network-alias rabbit --cpus 
 sql() { docker exec -e MYSQL_PWD="$password" "$mysql" mysql -NBr -uroot linkforge -e "$1"; }
 driver() {
   docker run --rm -i --network "$stack" --cpus 1 --memory 256m \
-    -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" "$node_image" node --input-type=module - "$@" < scripts/redirect-baseline.mjs
+    -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" -e BASE_URL="${DRIVER_BASE_URL:-http://app:8080}" \
+    -e BASE_URL_B="${DRIVER_BASE_URL_B:-}" -e MEASURE_POOL="${MEASURE_POOL:-0}" \
+    "$node_image" node --input-type=module - "$@" < scripts/redirect-baseline.mjs
 }
 wait_for() {
   local timeout=$1
@@ -75,19 +85,21 @@ docker image inspect --format '{{.RepoTags}} {{.Id}}' "$java_image" "$node_image
 docker run --rm "$java_image" java -version
 
 start_app() {
+  local instance=${3:-$app} alias=${4:-app} db_user=${5:-linkforge}
   local jwt=() ports=() fixture=()
-  if [[ "$mode" == reconcile ]]; then
+  if [[ "$mode" == reconcile || "$mode" == relay ]]; then
     fixture=(-e LINKFORGE_WEBHOOK_SECRET_KEY=bGlua2ZvcmdlLWl0LXdlYmhvb2stbWFzdGVyLWtleSE=
       -e LINKFORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS=true -e LINKFORGE_WEBHOOK_RELAY_ENABLED=false)
   fi
+  if [[ "$mode" == relay ]]; then fixture+=(-e LINKFORGE_METRICS_BACKLOG_INTERVAL=1000); fi
   if [[ "$mode" == console ]]; then ports=(-p 127.0.0.1::8080); fi
   if [[ "${2:-}" != missing-jwt ]]; then
     jwt=(-e JWT_SECRET=linkforge-isolated-benchmark-signing-key-only)
   fi
-  docker create "${ports[@]}" "${fixture[@]}" --name "$app" --network "$stack" --network-alias app --cpus 2 --memory 1g \
+  docker create "${ports[@]}" "${fixture[@]}" --name "$instance" --network "$stack" --network-alias "$alias" --cpus 2 --memory 1g \
     -e SPRING_PROFILES_ACTIVE="$profile" -e TZ=Asia/Shanghai \
     -e 'SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/linkforge?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai' \
-    -e SPRING_DATASOURCE_USERNAME=linkforge -e SPRING_DATASOURCE_PASSWORD="$password" \
+    -e SPRING_DATASOURCE_USERNAME="$db_user" -e SPRING_DATASOURCE_PASSWORD="$password" \
     -e SPRING_DATA_REDIS_HOST=redis -e SPRING_RABBITMQ_HOST=rabbit \
     -e SPRING_RABBITMQ_USERNAME=linkforge -e SPRING_RABBITMQ_PASSWORD="$password" \
     "${jwt[@]}" -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" \
@@ -96,14 +108,14 @@ start_app() {
     -e LINKFORGE_MQ_RECONCILE_INITIAL_DELAY_MS=3600000 -e LINKFORGE_MQ_RELAY_BATCH_SIZE=100 \
     -e LINKFORGE_SYNC_CLICK_ENABLED="$1" -e LINKFORGE_METRICS_SCRAPE_TOKEN="$password" \
     "$java_image" java -Xms256m -Xmx512m -jar /linkforge.jar >/dev/null
-  docker cp "$jar" "$app:/linkforge.jar"
-  docker start "$app" >/dev/null
+  docker cp "$jar" "$instance:/linkforge.jar"
+  docker start "$instance" >/dev/null
   if [[ "${2:-}" != missing-jwt ]]; then
-    wait_for 120 app_ready
+    wait_for 120 app_ready "$instance"
     wait_for 120 bootstrap_ready
   fi
 }
-app_ready() { docker exec "$app" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /api/health HTTP/1.0\r\n\r\n" >&3; read -r line <&3; [[ "$line" == *" 200 "* ]]' 2>/dev/null; }
+app_ready() { docker exec "${1:-$app}" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /api/health HTTP/1.0\r\n\r\n" >&3; read -r line <&3; [[ "$line" == *" 200 "* ]]' 2>/dev/null; }
 bootstrap_ready() {
   [[ $(sql "SELECT COUNT(*) FROM lf_user u JOIN lf_tenant t ON t.id=u.tenant_id
            WHERE t.name='demo' AND u.username='admin'") == 1 ]]
@@ -113,6 +125,8 @@ read_digests() {
   sql "SELECT COUNT_STAR, DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest
        WHERE SCHEMA_NAME='linkforge' AND
        (DIGEST_TEXT LIKE 'SELECT%FROM \`lf_short_link\`%'
+        OR DIGEST_TEXT LIKE 'SELECT%FROM \`lf_link_version\`%'
+        OR DIGEST_TEXT LIKE 'SELECT%FROM \`lf_link_variant\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_click%\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_outbox\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_consumed_event\`%') ORDER BY DIGEST_TEXT"
@@ -208,10 +222,22 @@ if [[ "$mode" == reconcile ]]; then
   run_click_reconciliation
   exit
 fi
+if [[ "$mode" == relay ]]; then
+  source scripts/click-reconciliation-drill.sh
+  source scripts/dual-relay-drill.sh
+  run_dual_relay
+  exit
+fi
 if [[ "$mode" == console ]]; then
   start_app true
   BROWSER_BASE_URL="http://$(docker port "$app" 8080/tcp)" \
     LINKFORGE_BOOTSTRAP_PASSWORD="$password" node scripts/route-console-browser.mjs
+  exit
+fi
+
+if [[ "$mode" == slow ]]; then
+  source scripts/slow-redirect-drill.sh
+  run_slow_redirect
   exit
 fi
 
