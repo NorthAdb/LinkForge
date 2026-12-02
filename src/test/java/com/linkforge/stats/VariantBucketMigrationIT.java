@@ -2,12 +2,11 @@ package com.linkforge.stats;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 
 import java.time.Duration;
 import java.util.List;
@@ -18,8 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class VariantBucketMigrationIT {
 
     @Test
-    void repairsOnlyWindowsFullyExplainedByConsumedDetail() {
+    void repairsOnlyWindowsFullyExplainedByConsumedDetail() throws Exception {
         try (var mysql = new MySQLContainer<>(DockerImageName.parse("mysql:8.0"))
+                .withDatabaseName("linkforge")
+                .withUsername("linkforge")
+                .withPassword("linkforge_test")
                 .withUrlParam("allowPublicKeyRetrieval", "true")
                 .withUrlParam("useSSL", "false")
                 .withTmpFs(Map.of("/var/lib/mysql", "rw"))
@@ -54,8 +56,13 @@ class VariantBucketMigrationIT {
             }
             assertEquals(1, Flyway.configure().dataSource(dataSource).load().migrate().migrationsExecuted);
 
-            var repair = new ResourceDatabasePopulator(new FileSystemResource("ops/sql/rebuild-variant-buckets.sql"));
-            repair.execute(dataSource);
+            mysql.copyFileToContainer(MountableFile.forHostPath("ops/sql/rebuild-variant-buckets.sql"),
+                    "/tmp/rebuild-variant-buckets.sql");
+            String report = repair(mysql);
+            assertEquals(List.of("1\t7\t2026-11-01\t5\t5\tREBUILT",
+                            "1\t7\t2026-11-02\t4\t1\tUNRECOVERABLE",
+                            "1\t7\t2026-11-03\t3\t0\tUNRECOVERABLE"), report.lines().toList());
+            System.out.println("Variant repair windows (tenant, link, day, aggregate, detail, status):\n" + report);
             assertEquals(List.of("2026-11-01 A 2", "2026-11-01 a 3", "2026-11-02 A 4", "2026-11-03 a 3"),
                     variantRows(jdbc));
             String snapshot = """
@@ -64,7 +71,7 @@ class VariantBucketMigrationIT {
                     FROM lf_click_dim_daily ORDER BY id
                     """;
             var afterFirstRun = jdbc.queryForList(snapshot);
-            repair.execute(dataSource);
+            assertEquals(report, repair(mysql));
             assertEquals(afterFirstRun, jdbc.queryForList(snapshot));
 
             jdbc.update("""
@@ -77,6 +84,15 @@ class VariantBucketMigrationIT {
                     GROUP BY dim_value
                     """, Long.class));
         }
+    }
+
+    private String repair(MySQLContainer<?> mysql) throws Exception {
+        var result = mysql.execInContainer("sh", "-c", """
+                MYSQL_PWD="$MYSQL_PASSWORD" mysql -NB --user="$MYSQL_USER" "$MYSQL_DATABASE" \
+                  < /tmp/rebuild-variant-buckets.sql
+                """);
+        assertEquals(0, result.getExitCode(), result.getStderr());
+        return result.getStdout().strip();
     }
 
     private List<String> variantRows(JdbcTemplate jdbc) {
