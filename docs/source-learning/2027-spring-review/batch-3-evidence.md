@@ -11,3 +11,34 @@
 跳转读取的版本进入同步明细与 Outbox 载荷。消费者回填明细时沿用载荷版本，回补同步记录时沿用持久化的版本。V19 之前的事件与明细保持版本为空，报表在独立的空版本桶展示。
 
 `GET /api/links/{code}/stats/versions?days=7` 返回日期窗口起点、统计截至时间、应用时区和版本 × 变体的点击数。可用 `version=2` 只查某个版本。单目标点击的变体为空，A/a 按精确键分桶。窗口包含当前自然日，截至时间精确到秒。报表使用已持久化的点击明细，仅 Outbox 模式在消费回填后可见。
+
+## T10 · 已知事件集、对账与恢复
+
+夹具创建一个租户内的短链，以固定 UA 标记发出三次实际 GET。预期由夹具在发送前指定：v1/A、v2/A、v3/a 各一次。取到同步明细中的 eventId 后，只用它关联后续记录。比较器直接读取 SQL 导出的 Outbox、点击明细、去重、日汇总、维度与 Webhook 快照。Webhook 发出端关闭，独立检查有订阅的三条投递是否为 PENDING。
+
+演练依次解除 Broker 绑定、等待三条已持久化事件的重试、恢复绑定并等待追平、用原载荷重放。最后修改 A 的汇总，要求比较器退出 1 并指出 A 桶差异，恢复后重新对账。另一条 GET 由隔离库的触发器拒绝写明细，记录该访问的 302、明细和 Outbox 均为空及 fail-open 指标。这次访问单列，不进入三条已持久化事件的分母。
+
+隔离 Linux Ubuntu 24.04 的验收中，恢复绑定后 2 秒追平，三条已持久化事件的差额为 0。按原 eventId 重放后，去重表仍为 3 行，日汇总为 3，A/a 分别为 2/1，Webhook 为 3 条 PENDING。把 A 改为 3 时，差异表给出 `variant  "A"  2  3  1`；还原后最终差额为 0。另一次 GET 返回 302，点击明细和 Outbox 都没有写入，fail-open 指标为 1。这是单次恢复样本。[队列恢复与差异日志](https://github.com/NorthAdb/LinkForge/actions/runs/46877479499/job/143450592672)
+
+## T11 · 四周版复跑方式
+
+在 Linux 安装 Docker、Java 17、Maven、Node.js 22。运行以下命令，以同一提交的发行包为输入。脚本使用一次性的数据库、消息代理和网络。浏览器运行通过回环地址访问临时应用端口。
+
+```bash
+mvn -B verify
+node scripts/ui-contract-test.mjs
+jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
+commit=$(git rev-parse HEAD)
+bash scripts/redirect-baseline.sh "$jar" "$commit" prod-smoke
+export BROWSER_DEPENDENCIES="$(mktemp -d)"
+npm install --prefix "$BROWSER_DEPENDENCIES" --no-audit --no-fund playwright@1.58.2
+"$BROWSER_DEPENDENCIES/node_modules/.bin/playwright" install --with-deps chromium
+bash scripts/redirect-baseline.sh "$jar" "$commit" console
+bash scripts/redirect-baseline.sh "$jar" "$commit" reconcile
+```
+
+浏览器脚本在同一条短链上依次建立 v1、预览 1:3 草稿、发布 v2、由另一个会话停用到 v3、拒绝过期编辑、显式启用到 v4，再把 v1 规则作为 v5 发布。访客请求分别校验 v1、v2、v5 的 Location 和 v3 的 404。统计页按 v1 单目标、实际抽中的 v2 变体和 v5 单目标核对各 1 次点击。GitHub Actions 把截图放入 `routing-console`，把独立对账快照和差异表放入 `click-reconciliation`。
+
+并发修复可以用 `1999451` 讲解。基线固定交错下，停用结束后释放旧的标题编辑，状态从 0 变回 1，访客得到 302。修复后的同类用例保持停用，GET 为 404；整组规则替换提交旧版本则收到带当前版本的 409。[改前输出](https://github.com/NorthAdb/LinkForge/actions/runs/46866128679/job/143407867717) · [改后用例](https://github.com/NorthAdb/LinkForge/actions/runs/46872011205/job/143428340587)
+
+访客的每次公开请求从 MySQL 主库取得当前状态和版本。变体选择按这次读到的版本读取不可变规则快照，允许提交前已读到旧版本的在途请求按旧规则完成。此取舍保留每次访问的主库读取成本。双 Relay 在发出后、回写前的跨实例接管由 T12 验证，Linux 性能由 T13 对照。Webhook PENDING 只证明订阅事件已被登记，外部接收另外验证。[权威读取与双实例回归](batch-2-evidence.md#t07--两实例跳转)
