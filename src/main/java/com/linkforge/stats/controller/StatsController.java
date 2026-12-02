@@ -9,6 +9,7 @@ import com.linkforge.stats.dto.AbReportResponse;
 import com.linkforge.stats.dto.ClickDetail;
 import com.linkforge.stats.dto.DimBreakdown;
 import com.linkforge.stats.dto.LinkStatsResponse;
+import com.linkforge.stats.dto.VersionClickReport;
 import com.linkforge.stats.service.ClickStatsService;
 import com.linkforge.stats.support.ClickDimensions;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +40,18 @@ public class StatsController {
         ShortLinkDetail link = shortLinkService.detail(code);
         int window = days < 1 ? 7 : Math.min(days, 90);
         return ApiResponse.ok(clickStatsService.stats(link.getId(), code, window));
+    }
+
+    @GetMapping("/api/links/{code}/stats/versions")
+    public ApiResponse<VersionClickReport> versions(@PathVariable String code,
+                                                     @RequestParam(required = false) Long version,
+                                                     @RequestParam(defaultValue = "7") int days) {
+        ShortLinkDetail link = shortLinkService.detail(code);
+        if (version != null && version < 1) {
+            throw new BizException("version must be positive");
+        }
+        int window = days < 1 ? 7 : Math.min(days, 90);
+        return ApiResponse.ok(clickStatsService.versionReport(link.getId(), version, window));
     }
 
     public static final String DIM_REQUIRED =
