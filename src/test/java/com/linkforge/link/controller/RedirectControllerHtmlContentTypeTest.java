@@ -66,7 +66,7 @@ class RedirectControllerHtmlContentTypeTest {
         when(shortLinkService.unlock(eq("locked"), eq("nope"), any()))
                 .thenReturn(new ShortLinkService.UnlockResult(link, null));
 
-        ResponseEntity<String> resp = controller.unlock("locked", "nope", new MockHttpServletRequest());
+        ResponseEntity<String> resp = controller.unlock("locked", "nope", null, new MockHttpServletRequest());
         assertEquals(401, resp.getStatusCode().value());
         assertHtml(resp);
     }
