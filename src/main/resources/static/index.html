@@ -416,7 +416,13 @@
           </div>
           <div class="action-row"><button class="ghost" onclick="previewRules()">预览规则</button></div>
           <div id="previewResult" aria-live="polite"></div>
-          <div class="msg" id="editMsg"></div>
+          <h4>版本历史</h4>
+          <div class="action-row">
+            <button class="ghost" onclick="loadRouteVersions()">读取历史版本</button>
+            <select id="rollbackVersion" aria-label="回滚来源版本" disabled></select>
+            <button id="rollbackButton" class="ghost" onclick="rollbackRouteVersion()" disabled>回滚规则</button>
+          </div>
+          <div class="msg" id="editMsg" aria-live="polite"></div>
         </div>
       </section>
       <section class="d-sec" id="statsSection">
@@ -1041,6 +1047,7 @@ function refreshDetail(message = '已保存，以上为最新内容') {
     prefillEditForm(d);
     setMsg('editMsg', message, true);
     loadLinks();
+    loadStats();
   });
 }
 function closeDetail() {
@@ -1062,6 +1069,9 @@ function resetDetailUi() {
   $('editPw').value = ''; $('editClearPw').checked = false;
   for (const f of utmIds) $('edit' + f).value = '';
   $(variantBoxes.edit).innerHTML = '';
+  $('rollbackVersion').replaceChildren();
+  $('rollbackVersion').disabled = true;
+  $('rollbackButton').disabled = true;
   $('previewSource').value = 'draft';
   $('previewVersion').value = '';
   $('previewAt').value = new Date().toISOString();
@@ -1204,27 +1214,64 @@ async function saveEdit() {
   const r = await api('PATCH', '/api/links/' + st.code, body);
   if (state.detail !== st) return;
   if (r.status === 409 && r.data?.currentVersion != null) {
-    $('refreshEditVersion').classList.remove('hidden');
-    return setMsg('editMsg', '短链已更新到版本 ' + r.data.currentVersion + '。刷新版本后核对再保存。', false);
+    return showRouteVersionConflict(r.data.currentVersion);
   }
   if (r.error) return setMsg('editMsg', '保存失败：' + r.error + (r.code === 429 ? '（触发限流，稍后再试）' : ''), false);
   state.variantBadges.set(st.code, variantsField === undefined ? state.editOriginalVariants.length : editedVariants.length);
   refreshDetail();
 }
+function showRouteVersionConflict(version) {
+  $('refreshEditVersion').classList.remove('hidden');
+  setMsg('editMsg', '短链已更新到版本 ' + version + '。刷新版本后核对再保存。', false);
+}
+
+async function loadRouteVersions() {
+  const st = state.detail;
+  if (!st) return;
+  const request = {};
+  st.versionsRequest = request;
+  const r = await api('GET', '/api/links/' + st.code + '/versions');
+  if (state.detail !== st || st.versionsRequest !== request) return;
+  if (r.error) return setMsg('editMsg', '历史加载失败：' + r.error, false);
+  const select = $('rollbackVersion');
+  const versions = (r.data || []).filter(v => v.version !== st.version);
+  select.replaceChildren(...versions.map(v => new Option('v' + v.version + ' · ' + v.operation, v.version)));
+  select.disabled = versions.length === 0;
+  $('rollbackButton').disabled = select.disabled;
+}
+
+async function rollbackRouteVersion() {
+  const st = state.detail;
+  const source = Number($('rollbackVersion').value);
+  if (!st || !st.version || !source) return;
+  const r = await api('POST', '/api/links/' + st.code + '/versions/' + source + '/rollback',
+    { expectedVersion: st.version });
+  if (state.detail !== st) return;
+  if (r.status === 409 && r.data?.currentVersion != null) return showRouteVersionConflict(r.data.currentVersion);
+  if (r.error) return setMsg('editMsg', '回滚失败：' + r.error, false);
+  $('rollbackVersion').replaceChildren();
+  $('rollbackVersion').disabled = true;
+  $('rollbackButton').disabled = true;
+  refreshDetail('已从 v' + source + ' 回滚为 v' + r.data.version);
+}
+
 function showStats(code) { openDetail(code, 'statsSection'); }
 
 async function loadStats() {
   const st = state.detail;
   if (!st) return;
   const days = state.days;
+  const request = {};
+  st.statsRequest = request;
   $('statsBody').innerHTML = '<div class="empty">加载中…</div>';
   const dims = ['device', 'referer_host', 'os', 'browser', 'variant'];
   const dimNames = { device: '设备', referer_host: '来源主机', os: '操作系统', browser: '浏览器', variant: '分流 variant' };
   const results = await Promise.all([
     api('GET', '/api/links/' + st.code + '/stats?days=' + days),
-    ...dims.map(dim => api('GET', '/api/links/' + st.code + '/stats/breakdown?dim=' + dim + '&days=' + days))
+    ...dims.map(dim => api('GET', '/api/links/' + st.code + '/stats/breakdown?dim=' + dim + '&days=' + days)),
+    api('GET', '/api/links/' + st.code + '/stats/versions?days=' + days)
   ]);
-  if (state.detail !== st) return;
+  if (state.detail !== st || st.statsRequest !== request) return;
   const s = results[0];
   if (s.error) { $('statsBody').innerHTML = emptyBlock('link', '统计加载失败：' + s.error); return; }
   const d = s.data || {};
@@ -1252,7 +1299,20 @@ async function loadStats() {
     + '</div>'
     + '<div class="dim-title">每日点击</div>'
     + (dayRows || '<div class="empty">近 ' + days + ' 天没有点击</div>')
-    + '<div class="dim-grid">' + groups + '</div>';
+    + '<div class="dim-grid">' + groups + '</div>'
+    + renderVersionClicks(results[results.length - 1]);
+}
+function renderVersionClicks(response) {
+  const heading = '<div class="dim-title">按版本归因</div>';
+  if (response.error) return heading + '<div class="stats-line">加载失败：' + esc(response.error) + '</div>';
+  const data = response.data;
+  const rows = (data.buckets || []).map(bucket =>
+    '<tr><td>' + esc(bucket.version == null ? '历史未知' : 'v' + bucket.version) + '</td>'
+    + '<td>' + esc(bucket.variant ?? '单目标') + '</td><td>' + esc(bucket.clicks) + '</td></tr>').join('');
+  return heading + '<div id="versionClickReport">'
+    + '<div class="stats-line">' + esc(data.from) + ' 至 ' + esc(data.asOf) + ' · ' + esc(data.timezone) + '</div>'
+    + (rows ? '<table><thead><tr><th>版本</th><th>变体</th><th>点击</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      : '<div class="stats-line">暂无点击</div>') + '</div>';
 }
 function onDaysChange() { state.days = Number($('daysSel').value) || 7; loadStats(); }
 
