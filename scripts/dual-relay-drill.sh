@@ -53,11 +53,6 @@ both_relays_waiting() {
   [[ "$result" == $'linkforge\t'* && "$result" == *$'\nlinkforge_b\t'* ]]
 }
 
-queue_ready_count() {
-  docker exec -u rabbitmq "$broker" rabbitmqctl -q list_queues name messages_ready |
-    tr -d '\r' | awk -v name="$1" '$1==name { print $2 }'
-}
-
 run_dual_relay() {
   local output=target/dual-relay code=springaudit event lock_pid lock_session relay_a_session started recovered failed_sample
   mkdir -p "$output"
@@ -70,9 +65,8 @@ run_dual_relay() {
   [[ $(metric_value linkforge_webhook_failed "$output/empty.metrics") == 0 ]]
   [[ $(metric_value linkforge_outbox_pending "$output/empty.metrics") == 0 ]]
 
-  mq declare queue name=linkforge.fixture.confirm durable=false
-  mq declare binding source=linkforge.click.exchange destination_type=queue \
-    destination=linkforge.fixture.confirm routing_key=click.recorded
+  broker_management observation-queue linkforge.fixture.confirm
+  broker_management bind linkforge.fixture.confirm
   sql "CREATE TRIGGER fixture_defer_outbox BEFORE INSERT ON lf_outbox FOR EACH ROW
     SET NEW.next_attempt_at=NOW() + INTERVAL 25 SECOND, NEW.created_at=NOW() - INTERVAL 125 SECOND"
   reconcile_fixture click 1

@@ -39,8 +39,9 @@ services:
       start_period: 5s
 
   rabbitmq:
-    image: rabbitmq:3.13-management-alpine
+    image: ${RABBITMQ_IMAGE:-rabbitmq:4.4.1-management-alpine@sha256:e5912b7339fb6562df504f7c3f82da41848890eb587f349980a3576a57c79f44}
     container_name: linkforge-rabbitmq
+    hostname: ${RABBITMQ_NODE_HOSTNAME:-linkforge-rabbitmq}
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-linkforge}
