@@ -8,17 +8,23 @@ PATCH 的 `expectedVersion` 为可选正整数。提供版本时，服务在行�
 
 PATCH 只更新请求中提供的列。标题编辑在另一请求停用后仍可提交，最终状态保持停用。UTM 编辑基于锁内读取的原始目标合并参数。变体写入、主记录更新和版本推进共享同一事务。
 
-`ConcurrentDisableIT` 控制标题编辑的数据库读取顺序，并验证两个 HTTP 响应、数据库状态和访客结果。另一个用例验证带旧版本的替换返回 409 和当前版本，其他租户得到 404，省略版本的旧请求仍可保存变体。
+`ConcurrentDisableIT` 控制标题编辑的数据库读取顺序，并验证两个 HTTP 响应、数据库状态和访客结果。直接调用 service 的用例固定标题编辑与目标更新的顺序，核对两次事务都成功提交、版本连续且两列都保存。另一个用例验证带旧版本的替换返回 409 和当前版本，其他租户得到 404，省略版本的旧请求仍可保存变体。
+
+旧版红测读到状态 `0 → 1`。改后 HTTP 响应为停用 200，迟到标题 PATCH 200 且 `status=0, version=3`，访客 GET 404。携带旧版本号的替换请求返回 `409` 和 `data.currentVersion=2`，其他租户返回 404。[改前红测](https://github.com/NorthAdb/LinkForge/actions/runs/46866128679/job/143407867717) · [改后 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46872011205/job/143428340587)
 
 ## T06 · 发布与回滚
 
 建链写入 v1。后续 PATCH、启用、停用和回滚写入主行、当时的路由配置及操作者。历史与当前变体同事务提交。V18 保存迁移时已有的配置，包括变体顺序，操作者标为未知。历史保留原始目标、变体键、目标、权重和匹配规则，读取范围沿用短链的所有权规则。
+
+升级服务端时先暂停旧实例的写入，再应用 V17/V18 并启动新实例。新路径要求当前主行版本与历史快照成对提交。客户端的请求体兼容策略自本批起可用。
 
 - `GET /api/links/{code}/versions?beforeVersion=3` 倒序读小于 3 的版本，每页最多 20 条。省略游标读最新一页。
 - `GET /api/links/{code}/versions/{version}` 读指定快照。
 - `POST /api/links/{code}/versions/{version}/rollback` 以正整数 `expectedVersion` 提交。找到历史规则并通过当前目标策略后，写入一个新版本。状态、到期时间、访问密码、标题和标签沿用回滚前的主记录。恢复投放走显式启用。
 
 API 可读到回滚来源 `sourceVersion` 和操作 `ROLLBACK`。旧版本保持可查。并发回滚与发布使用同一版本冲突响应。
+
+远端通过 V16 → V18 存量迁移和两个发布用例。v1 → v2 → 回滚写 v3，v3 的目标和变体等于 v1，v1/v2 仍可读取。历史写入故障使主行和变体一并回滚。带密码的当前链接回滚后仍需解锁，停用状态继续返回 404。[迁移及发布测试](https://github.com/NorthAdb/LinkForge/actions/runs/46872011205/job/143428340587)
 
 ## T07 · 两实例跳转
 
@@ -29,3 +35,7 @@ API 可读到回滚来源 `sourceVersion` 和操作 `ROLLBACK`。旧版本保持
 `TwoInstanceRedirectIT` 运行两个独立 Spring HTTP 实例，使用不同端口和本地缓存，共享容器中的 MySQL 和 Redis。B 关闭订阅以复现漏通知。用例覆盖创建后的 Bloom 缺失、停用后的首次请求、密码和 Cookie 失效、在途旧读与迟到回填，以及同键变体发布和最终目标策略。两个实例在同一测试 JVM 中运行。
 
 这条路径给每个访问增加一个独立的权威状态检查，Bloom 的负例也进入主库。T13 会用首批同一负载复测 SQL、尾延迟和慢库下的 SingleFlight 超时。
+
+双实例用例在 Linux CI 通过。B 在漏通知后读取 A 已提交的普通目标，停用成功后返回 404。改密后旧密码返回 401，旧 Cookie 只能看到解锁页。已在途请求收到旧目标，新请求在迟到回填后仍收到新目标。变体提交后 B 首次跳到新目标，在 B 的当前策略中受阻的目标返回 403。[双实例、全量测试与发行包冒烟](https://github.com/NorthAdb/LinkForge/actions/runs/46872599024/job/143430398111)
+
+首次 T05 CI 的两个新用例均通过。该轮的 V16 独立迁移测试将新增的 V17 也计入迁移数量，已将它固定在 V16。该轮的 `DimBreakdownIT` 两例均通过。[首次验收日志](https://github.com/NorthAdb/LinkForge/actions/runs/46871306217)

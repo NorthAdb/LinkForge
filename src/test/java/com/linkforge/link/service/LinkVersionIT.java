@@ -52,6 +52,7 @@ class LinkVersionIT extends AbstractIntegrationTest {
         var current = body(rolledBack).path("data");
         assertEquals(3, current.path("version").asLong());
         assertTrue(current.path("passwordProtected").asBoolean());
+        assertEquals(401, head(path.replace("/api/links", "/r")).getStatusCode().value());
         var v3 = body(get(path + "/versions/3", token)).path("data");
         assertEquals(v1.path("originalUrl"), v3.path("originalUrl"));
         assertEquals(v1.path("variants"), v3.path("variants"));

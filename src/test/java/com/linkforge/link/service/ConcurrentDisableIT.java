@@ -1,6 +1,9 @@
 package com.linkforge.link.service;
 
 import com.linkforge.AbstractIntegrationTest;
+import com.linkforge.link.dto.UpdateShortLinkRequest;
+import com.linkforge.security.AuthUser;
+import com.linkforge.security.UserContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,15 +33,7 @@ class ConcurrentDisableIT extends AbstractIntegrationTest {
         String code = createLink(token, "https://example.com/three");
         var before = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
-        var pauseFirst = new AtomicBoolean(true);
-        doAnswer(call -> {
-            Object row = call.callRealMethod();
-            if (pauseFirst.getAndSet(false)) {
-                before.countDown();
-                assertTrue(resume.await(20, TimeUnit.SECONDS), "release the paused title request");
-            }
-            return row;
-        }).when(links).getOwnedLink(code);
+        pauseAfterOwnedRead(code, before, resume);
         var worker = Executors.newSingleThreadExecutor();
         try {
             var late = worker.submit(() -> patchJson("/api/links/" + code, "{\"title\":\"updated\"}", token));
@@ -58,6 +53,57 @@ class ConcurrentDisableIT extends AbstractIntegrationTest {
             resume.countDown();
             worker.shutdownNow();
         }
+    }
+
+    @Test
+    void serviceTransactionsMergeAnOlderTitleEditWithTheNewTarget() throws Exception {
+        String token = registerForToken();
+        String code = createLink(token, "https://example.com/old");
+        var owner = jdbc.queryForObject("""
+                SELECT created_by, tenant_id FROM lf_short_link WHERE code=?
+                """, (rs, row) -> new AuthUser(rs.getLong("created_by"), rs.getLong("tenant_id"), "owner", null), code);
+        var before = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        pauseAfterOwnedRead(code, before, resume);
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            var title = new UpdateShortLinkRequest();
+            title.setTitle("merged title");
+            var late = worker.submit(() -> {
+                UserContext.set(owner);
+                try {
+                    return links.update(code, title);
+                } finally {
+                    UserContext.clear();
+                }
+            });
+            assertTrue(before.await(20, TimeUnit.SECONDS));
+            var target = new UpdateShortLinkRequest();
+            target.setOriginalUrl("https://example.com/new");
+            UserContext.set(owner);
+            assertEquals(2L, links.update(code, target).getVersion());
+            resume.countDown();
+            var merged = late.get(20, TimeUnit.SECONDS);
+            assertEquals(3L, merged.getVersion());
+            assertEquals("merged title", merged.getTitle());
+            assertEquals("https://example.com/new", merged.getOriginalUrl());
+        } finally {
+            UserContext.clear();
+            resume.countDown();
+            worker.shutdownNow();
+        }
+    }
+
+    private void pauseAfterOwnedRead(String code, CountDownLatch before, CountDownLatch resume) {
+        var pauseFirst = new AtomicBoolean(true);
+        doAnswer(call -> {
+            Object row = call.callRealMethod();
+            if (pauseFirst.getAndSet(false)) {
+                before.countDown();
+                assertTrue(resume.await(20, TimeUnit.SECONDS), "release the paused title request");
+            }
+            return row;
+        }).when(links).getOwnedLink(code);
     }
 
     @Test
