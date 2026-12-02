@@ -1066,7 +1066,7 @@ function resetDetailUi() {
   $('previewVersion').value = '';
   $('previewAt').value = new Date().toISOString();
   togglePreviewVersion();
-  hideOnce('refreshEditVersion');
+  $('refreshEditVersion').classList.add('hidden');
   $('statsBody').innerHTML = '<div class="empty">加载中…</div>';
   setMsg('statsMsg', '');
   $('clicksBody').innerHTML = '<div class="empty">加载中…</div>';
@@ -1110,7 +1110,7 @@ function prefillEditForm(d) {
   const variants = Array.isArray(d.variants) ? d.variants : [];
   state.editOriginalVariants = variants;
   $(variantBoxes.edit).innerHTML = variants.map(v => variantRowHtml(v, true)).join('');
-  hideOnce('refreshEditVersion');
+  $('refreshEditVersion').classList.add('hidden');
   clearRulePreview();
 }
 function clearRulePreview() {
