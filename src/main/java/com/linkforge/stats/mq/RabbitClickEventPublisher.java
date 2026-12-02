@@ -29,6 +29,9 @@ public class RabbitClickEventPublisher implements ClickEventPublisher {
 
     @Override
     public void publish(ClickEvent event) {
+        if (event.getEventId() == null || event.getEventId().isBlank()) {
+            throw new IllegalArgumentException("click eventId is required");
+        }
         // This attempt has a fresh correlation; the payload's stable eventId
         // still identifies replays to the consumer.
         CorrelationData correlation = new CorrelationData();

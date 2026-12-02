@@ -15,6 +15,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class RabbitClickEventPublisherTest {
     private final RabbitTemplate template = mock(RabbitTemplate.class);
@@ -29,6 +30,13 @@ class RabbitClickEventPublisherTest {
     void ackWithoutReturnSucceeds() {
         whenSending(correlation -> correlation.getFuture().complete(new CorrelationData.Confirm(true, null)));
         publisher.publish(event);
+    }
+
+    @Test
+    void missingEventIdCannotBePublished() {
+        event.setEventId(null);
+        assertThatThrownBy(() -> publisher.publish(event)).isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(template);
     }
 
     @Test

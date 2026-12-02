@@ -70,4 +70,4 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/regression-red.log"
-          grep -F 'Tests run: 8, Failures: 4, Errors: 0, Skipped: 0' "$RUNNER_TEMP/regression-red.log"
+          grep -F 'Tests run: 9, Failures: 4, Errors: 0, Skipped: 0' "$RUNNER_TEMP/regression-red.log"
