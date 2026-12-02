@@ -31,3 +31,43 @@ jobs:
         run: |
           jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
           bash scripts/redirect-baseline.sh "$jar" "$GITHUB_SHA" prod-smoke
+  spring-baseline:
+    if: github.ref == 'refs/heads/fix/spring-2027-t01-t04'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Build fixed business baseline
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/linkforge-baseline" 03939fab2004f242bc6469ad2c6c2ec6cd29681f
+          mvn -B -f "$RUNNER_TEMP/linkforge-baseline/pom.xml" -Dmaven.test.skip=true package
+      - name: Measure Linux redirect baseline
+        run: |
+          lscpu
+          REQUESTS=500 WARMUP=100 CONCURRENCY=10 bash scripts/redirect-baseline.sh \
+            "$RUNNER_TEMP/linkforge-baseline/target/linkforge-3.0.0.jar" 03939fab2004f242bc6469ad2c6c2ec6cd29681f dev
+      - name: Verify the fixed behavior regressions fail on the old baseline
+        run: |
+          baseline="$RUNNER_TEMP/linkforge-baseline"
+          for file in \
+            src/test/java/com/linkforge/link/service/ConcurrentDisableIT.java \
+            src/test/java/com/linkforge/stats/AbReportIT.java \
+            src/test/java/com/linkforge/stats/ClickOutboxRelayTest.java \
+            src/test/java/com/linkforge/stats/mq/RabbitClickEventPublisherTest.java; do
+            install -D "$file" "$baseline/$file"
+          done
+          cd "$baseline"
+          if mvn -B '-Dtest=RabbitClickEventPublisherTest,ClickOutboxRelayTest,AbReportIT#variantKeysUseExactCaseInTheConsumerAndReport,ConcurrentDisableIT' \
+              -Dlinkforge.verify-t05=true test > "$RUNNER_TEMP/regression-red.log" 2>&1; then
+            echo 'Expected the old version to fail the new behavior assertions'
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/regression-red.log"
+          grep -F 'Tests run: 8, Failures: 4, Errors: 0, Skipped: 0' "$RUNNER_TEMP/regression-red.log"

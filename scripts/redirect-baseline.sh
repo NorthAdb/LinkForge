@@ -149,9 +149,10 @@ prod_smoke() {
     publish "$payload"
     publish "$payload"
   done
-  # This malformed click cannot be converted. It follows all replay messages on
-  # the same queue, and should go to the DLQ with default-requeue-rejected=false.
-  publish '{'
+  # A valid JSON event with no linkId reaches the consumer transaction and
+  # fails on the click-log NOT NULL constraint. This exercises the listener's
+  # requeue policy rather than the converter's unconditional fatal rejection.
+  publish "{\"eventId\":\"prod-missing-link-id\",\"tenantId\":$tenant_id,\"code\":\"$code\",\"clickedAt\":\"$time\"}"
   dlq_ready() { [[ "$(mq -f tsv list queues name messages | tr -d '\r' | awk '$1=="linkforge.click.dlq" {print $2}')" == 1 ]]; }
   wait_for 60 dlq_ready
   echo "consumer rejection reached DLQ once"

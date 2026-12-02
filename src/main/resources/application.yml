@@ -22,10 +22,8 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: true
     baseline-version: 1
-
   rabbitmq:
-    # A7 audit S1: correlated confirms + mandatory returns; the outbox relay marks
-    # SENT only after the broker acks.
+    # The outbox relay marks SENT only after the broker acks without a return.
     publisher-confirm-type: correlated
     publisher-returns: true
     template:

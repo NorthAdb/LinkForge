@@ -30,6 +30,7 @@ class ClickOutboxRelayTest {
     ClickOutboxRelayTest() {
         Outbox row = new Outbox();
         row.setId(1L);
+        row.setEventId("stable-event");
         row.setAttempts(0);
         row.setPayload("{\"eventId\":\"stable-event\"}");
         properties.getMq().setAsyncClickEnabled(true);
