@@ -31,3 +31,31 @@ jobs:
         run: |
           jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
           bash scripts/redirect-baseline.sh "$jar" "$GITHUB_SHA" prod-smoke
+
+  route-console:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Package and install browser fixture
+        run: |
+          mvn -B -DskipTests package
+          deps="$RUNNER_TEMP/linkforge-browser"
+          npm install --prefix "$deps" --no-audit --no-fund playwright@1.58.2
+          "$deps/node_modules/.bin/playwright" install --with-deps chromium
+          echo "BROWSER_DEPENDENCIES=$deps" >> "$GITHUB_ENV"
+      - name: Verify routing console in Chromium
+        run: |
+          jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
+          bash scripts/redirect-baseline.sh "$jar" "$GITHUB_SHA" console
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routing-console
+          path: target/browser/
