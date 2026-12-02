@@ -45,7 +45,7 @@ v2.0.0 把短链、302、缓存、Outbox、滑窗限流、API Key 和 Webhook �
 | 安全 | BCrypt 密码短链（签名 cookie、先限流后校验）、本地域名名单门禁（BLOCK/WARN，可选 URLhaus 恶意域名 feed 同步，默认关）、非人点击不计 | [密码短链](#密码短链b3)、[域名门禁](#目标域名名单门禁b9)、[非人点击](#非人点击b2预取与预览-bot-照常-302-但不计) |
 | 开放 | API Key（哈希存储、USER/TENANT 双 scope）；点击 Webhook（HMAC、AES-256-GCM、SSRF 钉死）。聚合冲刷在单事务里分配单调 `flush_seq`，不因 eventId 撞车丢增量 | [开放能力](#开放能力b4-api-key--b5-webhook) |
 | 可观测 | 令牌守卫的 `/actuator/prometheus`、Grafana 自动 provision 看板、积压 gauge | [可观测](#可观测b1-prometheus--grafana) |
-| 工程 | Flyway V1–V15；测试 **508**（226 单测 + 280 集成 + 2 时区 fork）；GitHub Actions `mvn -B verify`；prod profile 收紧暴露面 | [测试与质量](#-测试与质量) |
+| 工程 | Flyway V1–V16；GitHub Actions 验证 Maven、Node 控制台契约与纯 prod 发行包 | [测试与质量](#-测试与质量) |
 
 **冻结后不做**（详见[待办](docs/backlog.md)，只登记、不排期）：成员管理控制台、feed 条数/字节上限、创建幂等的 owner CAS 租约、API Key retention、短码防枚举、实时点击流、Geo。**明确砍掉**：独立前端 SPA（维持单文件控制台）、重定向逐跳校验、熔断框架。AI / PostgreSQL / Supabase / 向量库、Spring Cloud / Seata / 多机房、云公网部署仍不在本仓库。B10 已纳入本期基线与复测。
 
@@ -646,6 +646,8 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 | `LINKFORGE_SENT_RETENTION_DAYS` | 7（SENT 的 outbox / webhook 投递行保留天数；`<=0` 关闭清理。可选：`LINKFORGE_SENT_CLEANUP_INTERVAL_MS` 默认 3600000、`_INITIAL_DELAY_MS` 默认 60000、`_BATCH_SIZE` 默认 1000、`_MAX_PASSES` 默认 10） |
 
 **连接与其他**：`SPRING_DATASOURCE_URL`、`SPRING_DATASOURCE_USERNAME`、`SPRING_DATA_REDIS_HOST/PORT/PASSWORD`、`SPRING_RABBITMQ_HOST/PORT/USERNAME`、`LINKFORGE_BOOTSTRAP_TENANT`（demo）、`LINKFORGE_BOOTSTRAP_USERNAME`（admin）、`GRAFANA_ADMIN_PASSWORD`。**公网部署**：设 `SPRING_PROFILES_ACTIVE=prod` 一键收紧（health 细节 `when_authorized`、springdoc 与控制台关闭、对应路径 denyAll）。
+
+纯 `prod` 启动变量、发行包冒烟与 V15 变体桶修复步骤见[首批验收记录](docs/source-learning/2027-spring-review/batch-1-evidence.md)。
 
 ## 📊 指标参考
 
