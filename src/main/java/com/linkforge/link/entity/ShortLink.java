@@ -29,4 +29,5 @@ public class ShortLink {
     private String accessPasswordHash;
     /** Batch 3a: normalized comma-joined tag string (see LinkTags); null = untagged. */
     private String tags;
+    private Long linkVersion;
 }

@@ -9,6 +9,7 @@ import com.linkforge.link.dto.QrShareRequest;
 import com.linkforge.link.dto.QrShareResponse;
 import com.linkforge.link.dto.ShortLinkDetail;
 import com.linkforge.link.dto.UpdateShortLinkRequest;
+import com.linkforge.link.service.LinkVersionConflict;
 import com.linkforge.link.service.QrMaterialService;
 import com.linkforge.link.service.ShortLinkService;
 import com.linkforge.link.support.QrParams;
@@ -21,6 +22,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -31,6 +33,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/links")
@@ -83,6 +87,12 @@ public class ShortLinkController {
     public ApiResponse<ShortLinkDetail> update(@PathVariable String code,
                                                @Valid @RequestBody UpdateShortLinkRequest request) {
         return ApiResponse.ok(shortLinkService.update(code, request));
+    }
+
+    @ExceptionHandler(LinkVersionConflict.class)
+    public ResponseEntity<ApiResponse<Map<String, Long>>> versionConflict(LinkVersionConflict conflict) {
+        return ResponseEntity.status(409).body(new ApiResponse<>(conflict.getCode(), conflict.getMessage(),
+                Map.of("currentVersion", conflict.getCurrentVersion())));
     }
 
     @PostMapping("/{code}/disable")

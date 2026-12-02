@@ -55,6 +55,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -411,6 +413,7 @@ public class ShortLinkService {
         link.setTitle(request.getTitle());
         link.setTags(tags);
         link.setStatus(1);
+        link.setLinkVersion(1L);
         link.setExpireAt(request.getExpireAt());
         link.setCreatedBy(user.getUserId());
         link.setCreatedAt(LocalDateTime.now());
@@ -880,6 +883,7 @@ public class ShortLinkService {
         return ex.getMessage();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ShortLinkDetail detail(String code) {
         return toDetailWithVariants(getOwnedLink(code));
     }
@@ -906,78 +910,60 @@ public class ShortLinkService {
         // D-C3-6: null = untouched, [] = clear back to single-target).
         List<LinkVariant> replacement = request.getVariants() == null
                 ? null : validateVariants(request.getVariants());
-        // Batch 3a: tags share the variants three-state shape — null = untouched,
-        // [] (or all-blank) normalizes to null = clear, otherwise replace.
         String normalizedTags = request.getTags() == null ? null : LinkTags.normalize(request.getTags());
-        boolean clearTags = request.getTags() != null && normalizedTags == null;
-        ShortLink link = getOwnedLink(code);
-        String effectiveUrl = link.getOriginalUrl();
-        // D-C1-6: utm fields alone are a valid update; merge into the provided or the
-        // stored URL and validate the MERGED result like create. Legacy-dirty rows with
-        // neither a new URL nor utm keep today's no-revalidation behavior.
-        if (hasUrl || !utm.isEmpty()) {
-            effectiveUrl = mergeUtm(hasUrl ? request.getOriginalUrl().trim() : effectiveUrl, utm);
-            LinkValidations.requireHttpUrl(effectiveUrl);
-            rejectBlockedTarget(effectiveUrl);
-            link.setOriginalUrl(effectiveUrl);
-        }
-        if (request.getTitle() != null) {
-            link.setTitle(request.getTitle());
-        }
-        if (normalizedTags != null) {
-            link.setTags(normalizedTags);
-        }
-        if (request.getExpireAt() != null) {
-            link.setExpireAt(request.getExpireAt());
-        }
-        if (setPassword) {
-            link.setAccessPasswordHash(encodeAccessPassword(request.getAccessPassword()));
-        }
-        link.setUpdatedAt(LocalDateTime.now());
-        // Snapshot the in-flight row read BEFORE the commit so the post-write forget
-        // can never kill a flight that started after it and reads the fresh row
-        // (A10 audit N1).
+        String passwordHash = setPassword ? encodeAccessPassword(request.getAccessPassword()) : null;
+        ShortLink owned = getOwnedLink(code);
         CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
-        // L-M1: the password clear, the row update and the variant replacement
-        // commit as ONE unit, the same shape create (C3-S1) and delete already
-        // use. They used to be three separate writes, so a failure in the
-        // variant inserts left "URL changed but variants stale" (or a cleared
-        // password next to an un-updated row) behind. Cache side effects stay
-        // outside the transaction, exactly like delete().
-        transactionTemplate.executeWithoutResult(status -> {
-            if (clearPassword) {
-                // MyBatis-Plus's default NOT_NULL update strategy skips null fields in
-                // updateById — the clear must be an explicit SET NULL (D-Bw345-32).
-                shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
-                        .eq(ShortLink::getId, link.getId())
-                        .set(ShortLink::getAccessPasswordHash, null));
-                link.setAccessPasswordHash(null);
+        ShortLinkDetail updated = transactionTemplate.execute(status -> {
+            ShortLink link = lockLink(owned);
+            checkVersion(request.getExpectedVersion(), link);
+            boolean changesTarget = hasUrl || !utm.isEmpty();
+            String effectiveUrl = link.getOriginalUrl();
+            if (changesTarget) {
+                effectiveUrl = mergeUtm(hasUrl ? request.getOriginalUrl().trim() : effectiveUrl, utm);
+                LinkValidations.requireHttpUrl(effectiveUrl);
+                rejectBlockedTarget(effectiveUrl);
             }
-            if (clearTags) {
-                // Same NOT_NULL trap as the password clear: explicit SET NULL, and the
-                // in-memory row is nulled BEFORE updateById so it cannot write the old
-                // value back.
-                shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
-                        .eq(ShortLink::getId, link.getId())
-                        .set(ShortLink::getTags, null));
-                link.setTags(null);
-            }
-            shortLinkMapper.updateById(link);
+            shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
+                    .eq(ShortLink::getId, link.getId())
+                    .set(changesTarget, ShortLink::getOriginalUrl, effectiveUrl)
+                    .set(request.getTitle() != null, ShortLink::getTitle, request.getTitle())
+                    .set(request.getTags() != null, ShortLink::getTags, normalizedTags)
+                    .set(request.getExpireAt() != null, ShortLink::getExpireAt, request.getExpireAt())
+                    .set(clearPassword || setPassword, ShortLink::getAccessPasswordHash, passwordHash)
+                    .set(ShortLink::getLinkVersion, link.getLinkVersion() + 1)
+                    .set(ShortLink::getUpdatedAt, LocalDateTime.now()));
             if (replacement != null) {
                 variantMapper.delete(new LambdaQueryWrapper<LinkVariant>()
                         .eq(LinkVariant::getLinkId, link.getId()));
                 insertVariants(link, replacement);
             }
+            return toDetailWithVariants(shortLinkMapper.selectById(link.getId()));
         });
         singleFlight.forget(code, priorFlight);
         // Write-through now, then a delayed delete clears any stale write-back a racing
         // reader may have cached from the pre-commit row. Final consistency window ~1s.
-        cacheUrl(code, effectiveUrl);
+        cacheUrl(code, updated.getOriginalUrl());
         scheduleStaleClear(code);
         // D-C2-16: one broadcast per resolution-changing write, at the write itself —
         // never from scheduleStaleClear's delayed pass (that would publish twice).
         cacheBus.publishL1Invalidate(code);
-        return toDetailWithVariants(link);
+        return updated;
+    }
+
+    private ShortLink lockLink(ShortLink owned) {
+        ShortLink link = shortLinkMapper.selectOne(new LambdaQueryWrapper<ShortLink>()
+                .eq(ShortLink::getId, owned.getId()).last("FOR UPDATE"));
+        if (link == null) {
+            throw new BizException(404, "short link not found");
+        }
+        return link;
+    }
+
+    private static void checkVersion(Long expectedVersion, ShortLink current) {
+        if (expectedVersion != null && !expectedVersion.equals(current.getLinkVersion())) {
+            throw new LinkVersionConflict(current.getLinkVersion());
+        }
     }
 
     public void disable(String code) {
@@ -990,10 +976,15 @@ public class ShortLinkService {
 
     private void setStatus(String code, int status) {
         ShortLink link = getOwnedLink(code);
-        link.setStatus(status);
-        link.setUpdatedAt(LocalDateTime.now());
         CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
-        shortLinkMapper.updateById(link);
+        int changed = shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
+                .eq(ShortLink::getId, link.getId())
+                .set(ShortLink::getStatus, status)
+                .set(ShortLink::getUpdatedAt, LocalDateTime.now())
+                .setSql("link_version = link_version + 1"));
+        if (changed == 0) {
+            throw new BizException(404, "short link not found");
+        }
         singleFlight.forget(code, priorFlight);
         evictCache(code);
         scheduleStaleClear(code);
@@ -1498,6 +1489,6 @@ public class ShortLinkService {
     private static ShortLinkDetail toDetail(ShortLink link) {
         return new ShortLinkDetail(link.getId(), link.getCode(), link.getOriginalUrl(), link.getTitle(),
                 link.getStatus(), link.getExpireAt(), link.getCreatedAt(), link.getUpdatedAt(),
-                link.getAccessPasswordHash() != null, null, LinkTags.split(link.getTags()));
+                link.getAccessPasswordHash() != null, null, LinkTags.split(link.getTags()), link.getLinkVersion());
     }
 }
