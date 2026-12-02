@@ -17,6 +17,9 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+// 全局异常处理器通过 @RestControllerAdvice 和 @ExceptionHandler 集中处理 Spring MVC 请求处理过程中未被局部捕获、继续向外传播的异常，
+// 并将 Java 异常转换成统一的 HTTP 响应。异常可以由开发者主动 throw，也可以由 Java、Spring 等框架在运行过程中自动抛出。
+// 若异常在中途被 catch 并妥善处理，就不会继续传播到全局异常处理器，除非再次抛出。
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {

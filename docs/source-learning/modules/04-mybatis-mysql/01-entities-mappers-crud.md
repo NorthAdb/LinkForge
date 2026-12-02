@@ -92,7 +92,7 @@ public class ShortLink {
       logic-not-delete-value: 0
 ```
 
-（框架行为）`logic-delete-field: deleted` 让所有名为 deleted 且带 `@TableLogic` 的字段生效：`selectById` 自动追加 `AND deleted = 0`，`deleteById` 变成 `UPDATE ... SET deleted = 1`。两个例外（本项目实现）都要靠自定义 SQL 绕过，见 5.4。
+（框架行为）MyBatis-Plus 支持两种逻辑删除配置。全局配置 `logic-delete-field: deleted` 按实体属性名识别逻辑删除字段，单个实体也可以用 `@TableLogic` 显式标记字段并指定删除值。本项目的 `ShortLink.deleted` 带有该注解。对启用逻辑删除的实体，`selectById` 自动追加 `AND deleted = 0`，`deleteById` 生成类似 `UPDATE ... SET deleted = 1 WHERE id = ? AND deleted = 0` 的语句。本项目通过自定义 SQL 处理特殊查询，见 5.4。[MyBatis-Plus 逻辑删除说明](https://baomidou.com/guides/logic-delete/)
 
 特殊的 ConsumedEvent（stats/entity/ConsumedEvent.java:12-17）：
 
@@ -296,6 +296,7 @@ UV 是 `COUNT(DISTINCT ip)`，wrapper 表达不了，原生 SQL 一行解决。�
 （ShortLinkService.java:1004-1005）
 
 （本项目实现）三个连锁事实：
+
 1. 逻辑删只改 `deleted=1`，行还在，`uk_code` 唯一索引照常约束，所以被删的码永远不能被新短链复用。
 2. `deleted` 只有 0/1 两个值，若想复用码就必须物理删行或加「删除时间戳进唯一索引」之类的技巧；本项目选不复用，安全先于省码。
 3. `lf_user` 的 `uk_tenant_username` 同理：删用户后同名不能重建（（推断）注册限流与租户名冲突 409 的提示都在防误踩）。
@@ -349,7 +350,7 @@ UV 是 `COUNT(DISTINCT ip)`，wrapper 表达不了，原生 SQL 一行解决。�
 
 **练习 1（概念理解）**：`shortLinkMapper.deleteById(5)` 实际执行什么 SQL？行还在吗？
 
-答案解析：`UPDATE lf_short_link SET deleted = 1 WHERE id = 5 AND deleted = 0`（框架行为：@TableLogic 改写 delete）。行还在，uk_code 照常占用，所以该码不可复用（ShortLinkService.java:543 注释）。若表没有 @TableLogic 字段才会生成真 DELETE——LinkVariant 就是这种情况。
+答案解析：`UPDATE lf_short_link SET deleted = 1 WHERE id = 5 AND deleted = 0`。行还在，`uk_code` 继续约束该短码，所以该码不可复用（ShortLinkService.java:543 注释）。`LinkVariant` 没有配置逻辑删除属性，其 `deleteById` 生成物理删除语句。
 
 **练习 2（源码定位）**：找出项目里「显式 SET NULL」的唯一一处，并解释为什么 `link.setAccessPasswordHash(null); shortLinkMapper.updateById(link);` 达不到目的。
 
