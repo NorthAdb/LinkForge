@@ -23,6 +23,8 @@ import com.linkforge.link.entity.LinkVariant;
 import com.linkforge.link.entity.ShortLink;
 import com.linkforge.link.mapper.LinkVariantMapper;
 import com.linkforge.link.mapper.ShortLinkMapper;
+import com.linkforge.link.service.LinkVersionHistory.Operation;
+import com.linkforge.link.service.LinkVersionHistory.Snapshot;
 import com.linkforge.link.support.CacheBus;
 import com.linkforge.link.support.CodeBloomFilter;
 import com.linkforge.link.support.ClickFilter;
@@ -127,6 +129,7 @@ public class ShortLinkService {
     private final TransactionTemplate transactionTemplate;
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
     private final ImportIdempotencyLease importLease;
+    private final LinkVersionHistory versionHistory;
 
     private final ScheduledExecutorService evictor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "cache-evictor");
@@ -453,6 +456,7 @@ public class ShortLinkService {
             if (!variants.isEmpty()) {
                 insertVariants(link, variants);
             }
+            versionHistory.append(link, toViews(variants), user.getUserId(), Operation.CREATE, null);
         });
 
         codeBloom.put(link.getCode());
@@ -913,6 +917,7 @@ public class ShortLinkService {
         String normalizedTags = request.getTags() == null ? null : LinkTags.normalize(request.getTags());
         String passwordHash = setPassword ? encodeAccessPassword(request.getAccessPassword()) : null;
         ShortLink owned = getOwnedLink(code);
+        long actor = requireUser().getUserId();
         CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
         ShortLinkDetail updated = transactionTemplate.execute(status -> {
             ShortLink link = lockLink(owned);
@@ -934,20 +939,11 @@ public class ShortLinkService {
                     .set(ShortLink::getLinkVersion, link.getLinkVersion() + 1)
                     .set(ShortLink::getUpdatedAt, LocalDateTime.now()));
             if (replacement != null) {
-                variantMapper.delete(new LambdaQueryWrapper<LinkVariant>()
-                        .eq(LinkVariant::getLinkId, link.getId()));
-                insertVariants(link, replacement);
+                replaceVariants(link, replacement);
             }
-            return toDetailWithVariants(shortLinkMapper.selectById(link.getId()));
+            return recordVersion(link.getId(), actor, Operation.PATCH, null);
         });
-        singleFlight.forget(code, priorFlight);
-        // Write-through now, then a delayed delete clears any stale write-back a racing
-        // reader may have cached from the pre-commit row. Final consistency window ~1s.
-        cacheUrl(code, updated.getOriginalUrl());
-        scheduleStaleClear(code);
-        // D-C2-16: one broadcast per resolution-changing write, at the write itself —
-        // never from scheduleStaleClear's delayed pass (that would publish twice).
-        cacheBus.publishL1Invalidate(code);
+        invalidateAfterWrite(code, updated.getOriginalUrl(), priorFlight);
         return updated;
     }
 
@@ -966,6 +962,52 @@ public class ShortLinkService {
         }
     }
 
+    public List<Snapshot> versions(String code, Long beforeVersion) {
+        return versionHistory.list(getOwnedLink(code), beforeVersion);
+    }
+
+    public Snapshot version(String code, long version) {
+        return versionHistory.get(getOwnedLink(code), version);
+    }
+
+    public ShortLinkDetail rollback(String code, long sourceVersion, long expectedVersion) {
+        ShortLink owned = getOwnedLink(code);
+        long actor = requireUser().getUserId();
+        CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
+        ShortLinkDetail restored = transactionTemplate.execute(status -> {
+            ShortLink link = lockLink(owned);
+            checkVersion(expectedVersion, link);
+            Snapshot source = versionHistory.get(link, sourceVersion);
+            LinkValidations.requireHttpUrl(source.originalUrl());
+            rejectBlockedTarget(source.originalUrl());
+            var specs = source.variants().stream().map(view -> {
+                var spec = new VariantSpec();
+                spec.setKey(view.key());
+                spec.setUrl(view.url());
+                spec.setWeight(view.weight());
+                spec.setMatchRule(view.matchRule());
+                return spec;
+            }).toList();
+            List<LinkVariant> replacement = validateVariants(specs);
+            shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
+                    .eq(ShortLink::getId, link.getId())
+                    .set(ShortLink::getOriginalUrl, source.originalUrl())
+                    .set(ShortLink::getLinkVersion, link.getLinkVersion() + 1)
+                    .set(ShortLink::getUpdatedAt, LocalDateTime.now()));
+            replaceVariants(link, replacement);
+            return recordVersion(link.getId(), actor, Operation.ROLLBACK, sourceVersion);
+        });
+        invalidateAfterWrite(code, restored.getOriginalUrl(), priorFlight);
+        return restored;
+    }
+
+    private ShortLinkDetail recordVersion(long linkId, long actor, Operation operation, Long sourceVersion) {
+        ShortLink current = shortLinkMapper.selectById(linkId);
+        ShortLinkDetail detail = toDetailWithVariants(current);
+        versionHistory.append(current, detail.getVariants(), actor, operation, sourceVersion);
+        return detail;
+    }
+
     public void disable(String code) {
         setStatus(code, 0);
     }
@@ -975,20 +1017,19 @@ public class ShortLinkService {
     }
 
     private void setStatus(String code, int status) {
-        ShortLink link = getOwnedLink(code);
+        ShortLink owned = getOwnedLink(code);
+        long actor = requireUser().getUserId();
         CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
-        int changed = shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
-                .eq(ShortLink::getId, link.getId())
-                .set(ShortLink::getStatus, status)
-                .set(ShortLink::getUpdatedAt, LocalDateTime.now())
-                .setSql("link_version = link_version + 1"));
-        if (changed == 0) {
-            throw new BizException(404, "short link not found");
-        }
-        singleFlight.forget(code, priorFlight);
-        evictCache(code);
-        scheduleStaleClear(code);
-        cacheBus.publishL1Invalidate(code);
+        transactionTemplate.executeWithoutResult(tx -> {
+            ShortLink link = lockLink(owned);
+            shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
+                    .eq(ShortLink::getId, link.getId())
+                    .set(ShortLink::getStatus, status)
+                    .set(ShortLink::getUpdatedAt, LocalDateTime.now())
+                    .set(ShortLink::getLinkVersion, link.getLinkVersion() + 1));
+            recordVersion(link.getId(), actor, status == 1 ? Operation.ENABLE : Operation.DISABLE, null);
+        });
+        invalidateAfterWrite(code, null, priorFlight);
     }
 
     /** Logical delete: the code stays reserved (uk_code) and cannot be reused.
@@ -998,12 +1039,22 @@ public class ShortLinkService {
         ShortLink link = getOwnedLink(code);
         CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
         transactionTemplate.executeWithoutResult(status -> {
-            shortLinkMapper.deleteById(link.getId());
+            if (shortLinkMapper.deleteById(link.getId()) == 0) {
+                throw new BizException(404, "short link not found");
+            }
             variantMapper.delete(new LambdaQueryWrapper<LinkVariant>()
                     .eq(LinkVariant::getLinkId, link.getId()));
         });
+        invalidateAfterWrite(code, null, priorFlight);
+    }
+
+    private void invalidateAfterWrite(String code, String originalUrl, CompletableFuture<ShortLink> priorFlight) {
         singleFlight.forget(code, priorFlight);
-        evictCache(code);
+        if (originalUrl == null) {
+            evictCache(code);
+        } else {
+            cacheUrl(code, originalUrl);
+        }
         scheduleStaleClear(code);
         cacheBus.publishL1Invalidate(code);
     }
@@ -1319,6 +1370,11 @@ public class ShortLinkService {
             variant.setUpdatedAt(now);
             variantMapper.insert(variant);
         }
+    }
+
+    private void replaceVariants(ShortLink link, List<LinkVariant> variants) {
+        variantMapper.delete(new LambdaQueryWrapper<LinkVariant>().eq(LinkVariant::getLinkId, link.getId()));
+        insertVariants(link, variants);
     }
 
     private static List<ShortLinkDetail.VariantView> toViews(List<LinkVariant> variants) {
