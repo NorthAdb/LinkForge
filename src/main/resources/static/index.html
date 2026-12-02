@@ -1075,6 +1075,7 @@ function renderDetailVariants(d) {
   $('dVariants').innerHTML = '<table><thead><tr><th>key</th><th>URL</th><th>weight</th></tr></thead><tbody>' + rows + '</tbody></table>';
 }
 function prefillEditForm(d) {
+  state.detail.version = d.version;
   $('editUrl').value = d.originalUrl || '';
   $('editTitle').value = d.title || '';
   $('editExpire').value = d.expireAt ? String(d.expireAt).slice(0, 16) : '';
@@ -1123,8 +1124,12 @@ async function saveEdit() {
     matchRule: r.matchRule === undefined ? null : r.matchRule
   }));
   const variantsField = computeVariantsField(state.editOriginalVariants, editedVariants);
-  if (variantsField !== undefined) body.variants = variantsField;
+  if (variantsField !== undefined) {
+    body.variants = variantsField;
+    if (st.version != null) body.expectedVersion = st.version;
+  }
   const r = await api('PATCH', '/api/links/' + st.code, body);
+  if (state.detail !== st) return;
   if (r.error) return setMsg('editMsg', '保存失败：' + r.error + (r.code === 429 ? '（触发限流，稍后再试）' : ''), false);
   state.variantBadges.set(st.code, variantsField === undefined ? state.editOriginalVariants.length : editedVariants.length);
   refreshDetail();

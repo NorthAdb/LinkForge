@@ -54,7 +54,7 @@ class VariantBucketMigrationIT {
                             i <= 2 ? "log-" + i : "fixture-" + i);
                 }
             }
-            assertEquals(1, Flyway.configure().dataSource(dataSource).load().migrate().migrationsExecuted);
+            assertEquals(1, Flyway.configure().dataSource(dataSource).target("16").load().migrate().migrationsExecuted);
 
             mysql.copyFileToContainer(MountableFile.forHostPath("ops/sql/rebuild-variant-buckets.sql"),
                     "/tmp/rebuild-variant-buckets.sql");

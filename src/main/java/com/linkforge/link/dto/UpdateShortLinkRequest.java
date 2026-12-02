@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -14,6 +15,9 @@ import java.util.Map;
 
 @Data
 public class UpdateShortLinkRequest {
+
+    @Positive(message = "expectedVersion must be positive")
+    private Long expectedVersion;
 
     @Size(max = 2048, message = "originalUrl too long")
     private String originalUrl;

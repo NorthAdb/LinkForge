@@ -23,6 +23,8 @@ import com.linkforge.link.entity.LinkVariant;
 import com.linkforge.link.entity.ShortLink;
 import com.linkforge.link.mapper.LinkVariantMapper;
 import com.linkforge.link.mapper.ShortLinkMapper;
+import com.linkforge.link.service.LinkVersionHistory.Operation;
+import com.linkforge.link.service.LinkVersionHistory.Snapshot;
 import com.linkforge.link.support.CacheBus;
 import com.linkforge.link.support.CodeBloomFilter;
 import com.linkforge.link.support.ClickFilter;
@@ -55,6 +57,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -79,7 +83,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
@@ -116,7 +119,7 @@ public class ShortLinkService {
     private final MeterRegistry meterRegistry;
     private final CodeBloomFilter codeBloom;
     private final CacheBus cacheBus;
-    private final SingleFlight<String, ShortLink> singleFlight;
+    private final SingleFlight<String, Snapshot> singleFlight;
     private final ShortLinkRowLoader rowLoader;
     private final UrlLocalCache urlLocalCache;
     private final ClickFilter clickFilter;
@@ -125,6 +128,7 @@ public class ShortLinkService {
     private final TransactionTemplate transactionTemplate;
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
     private final ImportIdempotencyLease importLease;
+    private final LinkVersionHistory versionHistory;
 
     private final ScheduledExecutorService evictor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "cache-evictor");
@@ -411,6 +415,7 @@ public class ShortLinkService {
         link.setTitle(request.getTitle());
         link.setTags(tags);
         link.setStatus(1);
+        link.setLinkVersion(1L);
         link.setExpireAt(request.getExpireAt());
         link.setCreatedBy(user.getUserId());
         link.setCreatedAt(LocalDateTime.now());
@@ -450,6 +455,7 @@ public class ShortLinkService {
             if (!variants.isEmpty()) {
                 insertVariants(link, variants);
             }
+            versionHistory.append(link, toViews(variants), user.getUserId(), Operation.CREATE, null);
         });
 
         codeBloom.put(link.getCode());
@@ -880,6 +886,7 @@ public class ShortLinkService {
         return ex.getMessage();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ShortLinkDetail detail(String code) {
         return toDetailWithVariants(getOwnedLink(code));
     }
@@ -906,78 +913,96 @@ public class ShortLinkService {
         // D-C3-6: null = untouched, [] = clear back to single-target).
         List<LinkVariant> replacement = request.getVariants() == null
                 ? null : validateVariants(request.getVariants());
-        // Batch 3a: tags share the variants three-state shape — null = untouched,
-        // [] (or all-blank) normalizes to null = clear, otherwise replace.
         String normalizedTags = request.getTags() == null ? null : LinkTags.normalize(request.getTags());
-        boolean clearTags = request.getTags() != null && normalizedTags == null;
-        ShortLink link = getOwnedLink(code);
-        String effectiveUrl = link.getOriginalUrl();
-        // D-C1-6: utm fields alone are a valid update; merge into the provided or the
-        // stored URL and validate the MERGED result like create. Legacy-dirty rows with
-        // neither a new URL nor utm keep today's no-revalidation behavior.
-        if (hasUrl || !utm.isEmpty()) {
-            effectiveUrl = mergeUtm(hasUrl ? request.getOriginalUrl().trim() : effectiveUrl, utm);
-            LinkValidations.requireHttpUrl(effectiveUrl);
-            rejectBlockedTarget(effectiveUrl);
-            link.setOriginalUrl(effectiveUrl);
-        }
-        if (request.getTitle() != null) {
-            link.setTitle(request.getTitle());
-        }
-        if (normalizedTags != null) {
-            link.setTags(normalizedTags);
-        }
-        if (request.getExpireAt() != null) {
-            link.setExpireAt(request.getExpireAt());
-        }
-        if (setPassword) {
-            link.setAccessPasswordHash(encodeAccessPassword(request.getAccessPassword()));
-        }
-        link.setUpdatedAt(LocalDateTime.now());
-        // Snapshot the in-flight row read BEFORE the commit so the post-write forget
-        // can never kill a flight that started after it and reads the fresh row
-        // (A10 audit N1).
-        CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
-        // L-M1: the password clear, the row update and the variant replacement
-        // commit as ONE unit, the same shape create (C3-S1) and delete already
-        // use. They used to be three separate writes, so a failure in the
-        // variant inserts left "URL changed but variants stale" (or a cleared
-        // password next to an un-updated row) behind. Cache side effects stay
-        // outside the transaction, exactly like delete().
-        transactionTemplate.executeWithoutResult(status -> {
-            if (clearPassword) {
-                // MyBatis-Plus's default NOT_NULL update strategy skips null fields in
-                // updateById — the clear must be an explicit SET NULL (D-Bw345-32).
-                shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
-                        .eq(ShortLink::getId, link.getId())
-                        .set(ShortLink::getAccessPasswordHash, null));
-                link.setAccessPasswordHash(null);
+        String passwordHash = setPassword ? encodeAccessPassword(request.getAccessPassword()) : null;
+        ShortLink owned = getOwnedLink(code);
+        long actor = requireUser().getUserId();
+        ShortLinkDetail updated = transactionTemplate.execute(status -> {
+            ShortLink link = lockLink(owned);
+            checkVersion(request.getExpectedVersion(), link);
+            boolean changesTarget = hasUrl || !utm.isEmpty();
+            String effectiveUrl = link.getOriginalUrl();
+            if (changesTarget) {
+                effectiveUrl = mergeUtm(hasUrl ? request.getOriginalUrl().trim() : effectiveUrl, utm);
+                LinkValidations.requireHttpUrl(effectiveUrl);
+                rejectBlockedTarget(effectiveUrl);
             }
-            if (clearTags) {
-                // Same NOT_NULL trap as the password clear: explicit SET NULL, and the
-                // in-memory row is nulled BEFORE updateById so it cannot write the old
-                // value back.
-                shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
-                        .eq(ShortLink::getId, link.getId())
-                        .set(ShortLink::getTags, null));
-                link.setTags(null);
-            }
-            shortLinkMapper.updateById(link);
+            shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
+                    .eq(ShortLink::getId, link.getId())
+                    .set(changesTarget, ShortLink::getOriginalUrl, effectiveUrl)
+                    .set(request.getTitle() != null, ShortLink::getTitle, request.getTitle())
+                    .set(request.getTags() != null, ShortLink::getTags, normalizedTags)
+                    .set(request.getExpireAt() != null, ShortLink::getExpireAt, request.getExpireAt())
+                    .set(clearPassword || setPassword, ShortLink::getAccessPasswordHash, passwordHash)
+                    .set(ShortLink::getLinkVersion, link.getLinkVersion() + 1)
+                    .set(ShortLink::getUpdatedAt, LocalDateTime.now()));
             if (replacement != null) {
-                variantMapper.delete(new LambdaQueryWrapper<LinkVariant>()
-                        .eq(LinkVariant::getLinkId, link.getId()));
-                insertVariants(link, replacement);
+                replaceVariants(link, replacement);
             }
+            return recordVersion(link.getId(), actor, Operation.PATCH, null);
         });
-        singleFlight.forget(code, priorFlight);
-        // Write-through now, then a delayed delete clears any stale write-back a racing
-        // reader may have cached from the pre-commit row. Final consistency window ~1s.
-        cacheUrl(code, effectiveUrl);
-        scheduleStaleClear(code);
-        // D-C2-16: one broadcast per resolution-changing write, at the write itself —
-        // never from scheduleStaleClear's delayed pass (that would publish twice).
-        cacheBus.publishL1Invalidate(code);
-        return toDetailWithVariants(link);
+        invalidateAfterWrite(code, updated.getOriginalUrl());
+        return updated;
+    }
+
+    private ShortLink lockLink(ShortLink owned) {
+        ShortLink link = shortLinkMapper.selectOne(new LambdaQueryWrapper<ShortLink>()
+                .eq(ShortLink::getId, owned.getId()).last("FOR UPDATE"));
+        if (link == null) {
+            throw new BizException(404, "short link not found");
+        }
+        return link;
+    }
+
+    private static void checkVersion(Long expectedVersion, ShortLink current) {
+        if (expectedVersion != null && !expectedVersion.equals(current.getLinkVersion())) {
+            throw new LinkVersionConflict(current.getLinkVersion());
+        }
+    }
+
+    public List<Snapshot> versions(String code, Long beforeVersion) {
+        return versionHistory.list(getOwnedLink(code), beforeVersion);
+    }
+
+    public Snapshot version(String code, long version) {
+        return versionHistory.get(getOwnedLink(code), version);
+    }
+
+    public ShortLinkDetail rollback(String code, long sourceVersion, long expectedVersion) {
+        ShortLink owned = getOwnedLink(code);
+        long actor = requireUser().getUserId();
+        ShortLinkDetail restored = transactionTemplate.execute(status -> {
+            ShortLink link = lockLink(owned);
+            checkVersion(expectedVersion, link);
+            Snapshot source = versionHistory.get(link, sourceVersion);
+            LinkValidations.requireHttpUrl(source.originalUrl());
+            rejectBlockedTarget(source.originalUrl());
+            var specs = source.variants().stream().map(view -> {
+                var spec = new VariantSpec();
+                spec.setKey(view.key());
+                spec.setUrl(view.url());
+                spec.setWeight(view.weight());
+                spec.setMatchRule(view.matchRule());
+                return spec;
+            }).toList();
+            List<LinkVariant> replacement = validateVariants(specs);
+            shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
+                    .eq(ShortLink::getId, link.getId())
+                    .set(ShortLink::getOriginalUrl, source.originalUrl())
+                    .set(ShortLink::getLinkVersion, link.getLinkVersion() + 1)
+                    .set(ShortLink::getUpdatedAt, LocalDateTime.now()));
+            replaceVariants(link, replacement);
+            return recordVersion(link.getId(), actor, Operation.ROLLBACK, sourceVersion);
+        });
+        invalidateAfterWrite(code, restored.getOriginalUrl());
+        return restored;
+    }
+
+    private ShortLinkDetail recordVersion(long linkId, long actor, Operation operation, Long sourceVersion) {
+        ShortLink current = shortLinkMapper.selectById(linkId);
+        ShortLinkDetail detail = toDetailWithVariants(current);
+        versionHistory.append(current, detail.getVariants(), actor, operation, sourceVersion);
+        return detail;
     }
 
     public void disable(String code) {
@@ -989,15 +1014,18 @@ public class ShortLinkService {
     }
 
     private void setStatus(String code, int status) {
-        ShortLink link = getOwnedLink(code);
-        link.setStatus(status);
-        link.setUpdatedAt(LocalDateTime.now());
-        CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
-        shortLinkMapper.updateById(link);
-        singleFlight.forget(code, priorFlight);
-        evictCache(code);
-        scheduleStaleClear(code);
-        cacheBus.publishL1Invalidate(code);
+        ShortLink owned = getOwnedLink(code);
+        long actor = requireUser().getUserId();
+        transactionTemplate.executeWithoutResult(tx -> {
+            ShortLink link = lockLink(owned);
+            shortLinkMapper.update(null, new LambdaUpdateWrapper<ShortLink>()
+                    .eq(ShortLink::getId, link.getId())
+                    .set(ShortLink::getStatus, status)
+                    .set(ShortLink::getUpdatedAt, LocalDateTime.now())
+                    .set(ShortLink::getLinkVersion, link.getLinkVersion() + 1));
+            recordVersion(link.getId(), actor, status == 1 ? Operation.ENABLE : Operation.DISABLE, null);
+        });
+        invalidateAfterWrite(code, null);
     }
 
     /** Logical delete: the code stays reserved (uk_code) and cannot be reused.
@@ -1005,14 +1033,22 @@ public class ShortLinkService {
      * the link, so both deletes commit as one unit; cache evictions stay outside. */
     public void delete(String code) {
         ShortLink link = getOwnedLink(code);
-        CompletableFuture<ShortLink> priorFlight = singleFlight.peek(code);
         transactionTemplate.executeWithoutResult(status -> {
-            shortLinkMapper.deleteById(link.getId());
+            if (shortLinkMapper.deleteById(link.getId()) == 0) {
+                throw new BizException(404, "short link not found");
+            }
             variantMapper.delete(new LambdaQueryWrapper<LinkVariant>()
                     .eq(LinkVariant::getLinkId, link.getId()));
         });
-        singleFlight.forget(code, priorFlight);
-        evictCache(code);
+        invalidateAfterWrite(code, null);
+    }
+
+    private void invalidateAfterWrite(String code, String originalUrl) {
+        if (originalUrl == null) {
+            evictCache(code);
+        } else {
+            cacheUrl(code, originalUrl);
+        }
         scheduleStaleClear(code);
         cacheBus.publishL1Invalidate(code);
     }
@@ -1052,12 +1088,7 @@ public class ShortLinkService {
         return resolveTarget(code, request, false);
     }
 
-    /**
-     * Shared gate chain for GET and HEAD: redirect rate-limit bucket, Bloom gate
-     * (never-created codes 404 pre-DB), cache read, row state/expiry check, cache
-     * warm-up, one DB read for both callers — then the B9 target gate (D-Bw345-51:
-     * BLOCK before everything, WARN after it). 404/410/429 stay exceptions.
-     */
+    /** Each request checks current link state before selecting a versioned target. */
     private RedirectOutcome resolveTarget(String code, HttpServletRequest request,
                                           boolean warnContinueAllowed) {
         LinkForgeProperties.RateLimit rl = properties.getRateLimit();
@@ -1069,48 +1100,53 @@ public class ShortLinkService {
             throw new RateLimitedException(decision.retryAfterSeconds());
         }
 
-        // A9: a negative Bloom answer is authoritative (code never created) — 404
-        // without touching MySQL. False positives and disabled/broken states fall
-        // through to the cache+DB path below, which stays the correctness arbiter.
-        if (!codeBloom.mightContain(code)) {
-            meterRegistry.counter("linkforge.bloom.rejected").increment();
-            throw new BizException(404, "short link not found");
-        }
+        ShortLink link = activeLink(code);
+        String originalUrl = link.getOriginalUrl();
+        requireRenderableTarget(originalUrl);
+        refreshUrlHints(code, originalUrl);
 
-        // B7 negative cache: the DB has confirmed this code absent recently. Only
-        // confirmed-absent codes live here — never disabled (404) or expired (410),
-        // whose rows still exist and must take effect again immediately.
-        if (absentKnown(code)) {
-            meterRegistry.counter("linkforge.cache.absent.hit").increment();
-            throw new BizException(404, "short link not found");
+        // B9 gate on the ROW's target (row-authoritative, D-Bw345-21): a stale cache
+        // entry must never mask what the DB says the link points at today.
+        TargetPolicy.Verdict verdict = phishingPolicy.evaluate(link.getOriginalUrl(), false);
+        if (verdict.action() == TargetPolicy.Action.BLOCK) {
+            return blockedRedirect();
         }
+        // A password edit applies to every request starting after the write commits.
+        if (link.getAccessPasswordHash() != null
+                && !linkAccessTokens.validate(accessCookie(request, code), link.getId(), code, link.getAccessPasswordHash())) {
+            meterRegistry.counter("linkforge.link.locked").increment();
+            return new RedirectOutcome.Locked(link);
+        }
+        RedirectOutcome warning = warnRedirect(code, originalUrl, verdict, request, warnContinueAllowed);
+        if (warning != null) {
+            return warning;
+        }
+        LinkVariant picked = pickVariant(link, request);
+        if (picked == null) {
+            return new RedirectOutcome.Redirect(link, originalUrl, null);
+        }
+        String target = picked.getTargetUrl();
+        requireRenderableTarget(target);
+        TargetPolicy.Verdict variantVerdict = phishingPolicy.evaluate(target, false);
+        if (variantVerdict.action() == TargetPolicy.Action.BLOCK) {
+            return blockedRedirect();
+        }
+        warning = warnRedirect(code, target, variantVerdict, request, warnContinueAllowed);
+        return warning == null ? new RedirectOutcome.Redirect(link, target, picked.getVariantKey()) : warning;
+    }
 
-        String cacheKey = CACHE_KEY_PREFIX + code;
-        // B8 L1 (URL strings only, never the row) in front of the Redis L2; a hit
-        // saves a Redis round-trip but the row below is still read per request.
-        String cached = urlLocalCache.getIfPresent(code);
-        boolean servedFromLocal = cached != null && !cached.isBlank();
-        if (!servedFromLocal) {
-            try {
-                cached = stringRedisTemplate.opsForValue().get(cacheKey);
-            } catch (Exception ex) {
-                // fail-open (D-C4-15): an outage degrades to the singleflight row read below, never a 500
-                log.warn("l2 read failed for {}: {}", code, ex.getMessage());
-                meterRegistry.counter("linkforge.cache.failopen", "op", "l2_get").increment();
-            }
-            // B1: the Redis L2 round-trip had no metric — dashboards need the hit rate
-            meterRegistry.counter("linkforge.cache.l2", "result",
-                    cached != null && !cached.isBlank() ? "hit" : "miss").increment();
-        }
-        // A10: concurrent same-code reads merge into one in-flight DB read (whether
-        // or not Redis hit). The verdicts below still run per request on the row the
-        // caller got: a follower may see a row at most one query latency older than
-        // its arrival (ms, well under the existing 1s double-delete window).
-        ShortLink link = singleFlight.run(code, () -> rowLoader.load(code));
+    private ShortLink activeLink(String code) {
+        ShortLink link = rowLoader.load(code);
         if (link == null) {
-            // B7: DB says the code does not exist (Bloom false positive, logical
-            // delete, or Bloom off) — remember for a short jittered TTL.
-            markAbsent(code);
+            // Bloom and Redis can miss a creation or hold a stale negative entry.
+            // They describe the miss only after MySQL confirms it.
+            if (!codeBloom.mightContain(code)) {
+                meterRegistry.counter("linkforge.bloom.rejected").increment();
+            } else if (absentKnown(code)) {
+                meterRegistry.counter("linkforge.cache.absent.hit").increment();
+            } else {
+                markAbsent(code);
+            }
             throw new BizException(404, "short link not found");
         }
         if (link.getStatus() == null || link.getStatus() != 1) {
@@ -1119,72 +1155,69 @@ public class ShortLinkService {
         if (link.getExpireAt() != null && link.getExpireAt().isBefore(LocalDateTime.now())) {
             throw new BizException(410, "short link expired");
         }
-
-        // The row is authoritative for "is this target broken": a stale L1/L2 entry
-        // must never mask a dirty/poisoned row (legacy-dirty contract, LinkLifecycleIT).
-        if (!LinkValidations.isRenderableUrl(link.getOriginalUrl())) {
-            throw new BizException(410, "short link target is invalid");
-        }
-        String originalUrl = cached != null && !cached.isBlank() ? cached : link.getOriginalUrl();
-        if (!LinkValidations.isRenderableUrl(originalUrl)) {
-            throw new BizException(410, "short link target is invalid");
-        }
-        // Bw1-N1 (moved after BOTH validations per Bw2-N1): a Redis-only hit backfills
-        // the L1 so a hot code stops paying the Redis round-trip after the 10s L1 TTL —
-        // and only values that passed the row gate AND the renderable check land in L1.
-        if (!servedFromLocal && cached != null && !cached.isBlank()) {
-            urlLocalCache.put(code, cached);
-        }
-        if (cached == null || cached.isBlank()) {
-            cacheUrl(code, originalUrl);
-        }
-
-        // B9 gate on the ROW's target (row-authoritative, D-Bw345-21): a stale cache
-        // entry must never mask what the DB says the link points at today.
-        TargetPolicy.Verdict verdict = phishingPolicy.evaluate(link.getOriginalUrl(), false);
-        if (verdict.action() == TargetPolicy.Action.BLOCK) {
-            meterRegistry.counter("linkforge.phishing.gate", "action", "block", "stage", "redirect").increment();
-            return new RedirectOutcome.Blocked();
-        }
-        // B3 password gate, row-authoritative: set/clear/change applies on the next
-        // request, no cache TTL involved. Read-only on the shared flight row.
-        if (link.getAccessPasswordHash() != null
-                && !linkAccessTokens.validate(accessCookie(request, code), link.getId(), code, link.getAccessPasswordHash())) {
-            meterRegistry.counter("linkforge.link.locked").increment();
-            return new RedirectOutcome.Locked(link);
-        }
-        if (verdict.action() == TargetPolicy.Action.WARN) {
-            if (warnContinueAllowed && "1".equals(request.getParameter("lf_continue"))) {
-                meterRegistry.counter("linkforge.phishing.continue").increment();
-            } else {
-                meterRegistry.counter("linkforge.phishing.gate", "action", "warn", "stage", "redirect").increment();
-                return new RedirectOutcome.Warn(code, link.getOriginalUrl(),
-                        TargetPolicy.asciiHost(link.getOriginalUrl()));
-            }
-        }
-        // D-C3-8/10: the draw happens only after every gate passed, and a non-empty
-        // variant set always wins over the cached originalUrl (the cache stays a
-        // single-URL hint, never the Location truth for a split link).
-        LinkVariant picked = pickVariant(link.getId(), request);
-        return new RedirectOutcome.Redirect(link,
-                picked != null ? picked.getTargetUrl() : originalUrl,
-                picked != null ? picked.getVariantKey() : null);
+        return link;
     }
 
-    /**
-     * D-C3-8: weighted draw over the link's variants; null = single-target link.
-     * Batch 3a: match rules narrow the candidate set first (device/os from the
-     * SAME ClickDimensions classification the stats pipeline buckets by,
-     * language from the Accept-Language primary tag); when no rule matches, the
-     * draw falls back to the full set. Variants ride the per-request DB read
-     * (selectByLinkId) — only URL strings are cached — so a rule change needs no
-     * extra invalidation beyond the existing write path.
-     */
-    private LinkVariant pickVariant(Long linkId, HttpServletRequest request) {
-        List<LinkVariant> variants = variantMapper.selectByLinkId(linkId);
-        if (variants.isEmpty()) {
+    private void refreshUrlHints(String code, String originalUrl) {
+        String cached = urlLocalCache.getIfPresent(code);
+        if (Objects.equals(cached, originalUrl)) {
+            return;
+        }
+        if (cached == null || cached.isBlank()) {
+            try {
+                cached = stringRedisTemplate.opsForValue().get(CACHE_KEY_PREFIX + code);
+            } catch (Exception ex) {
+                log.warn("l2 read failed for {}: {}", code, ex.getMessage());
+                meterRegistry.counter("linkforge.cache.failopen", "op", "l2_get").increment();
+            }
+            meterRegistry.counter("linkforge.cache.l2", "result",
+                    Objects.equals(cached, originalUrl) ? "hit" : "miss").increment();
+            if (Objects.equals(cached, originalUrl)) {
+                urlLocalCache.put(code, originalUrl);
+                return;
+            }
+        }
+        cacheUrl(code, originalUrl);
+    }
+
+    private static void requireRenderableTarget(String url) {
+        if (!LinkValidations.isRenderableUrl(url)) {
+            throw new BizException(410, "short link target is invalid");
+        }
+    }
+
+    private RedirectOutcome blockedRedirect() {
+        meterRegistry.counter("linkforge.phishing.gate", "action", "block", "stage", "redirect").increment();
+        return new RedirectOutcome.Blocked();
+    }
+
+    private RedirectOutcome warnRedirect(String code, String url, TargetPolicy.Verdict verdict,
+                                         HttpServletRequest request, boolean warnContinueAllowed) {
+        if (verdict.action() != TargetPolicy.Action.WARN) {
             return null;
         }
+        if (warnContinueAllowed && "1".equals(request.getParameter("lf_continue"))) {
+            meterRegistry.counter("linkforge.phishing.continue").increment();
+            return null;
+        }
+        meterRegistry.counter("linkforge.phishing.gate", "action", "warn", "stage", "redirect").increment();
+        return new RedirectOutcome.Warn(code, url, TargetPolicy.asciiHost(url));
+    }
+
+    private LinkVariant pickVariant(ShortLink link, HttpServletRequest request) {
+        String flightKey = link.getCode() + ":" + link.getLinkVersion();
+        Snapshot snapshot = singleFlight.run(flightKey, () -> versionHistory.routingSnapshot(link));
+        if (snapshot.variants().isEmpty()) {
+            return null;
+        }
+        List<LinkVariant> variants = snapshot.variants().stream().map(view -> {
+            var variant = new LinkVariant();
+            variant.setVariantKey(view.key());
+            variant.setTargetUrl(view.url());
+            variant.setWeight(view.weight());
+            variant.setMatchRule(view.matchRule());
+            return variant;
+        }).toList();
         String userAgent = request.getHeader("User-Agent");
         List<LinkVariant> candidates = MatchRule.filterCandidates(variants,
                 ClickDimensions.device(userAgent),
@@ -1225,16 +1258,7 @@ public class ShortLinkService {
      * (D-Bw345-34). Success issues the signed cookie; the caller renders the response.
      */
     public UnlockResult unlock(String code, String password, HttpServletRequest request) {
-        if (!codeBloom.mightContain(code) || absentKnown(code)) {
-            throw new BizException(404, "short link not found");
-        }
-        ShortLink link = singleFlight.run(code, () -> rowLoader.load(code));
-        if (link == null || link.getStatus() == null || link.getStatus() != 1) {
-            throw new BizException(404, "short link not found");
-        }
-        if (link.getExpireAt() != null && link.getExpireAt().isBefore(LocalDateTime.now())) {
-            throw new BizException(410, "short link expired");
-        }
+        ShortLink link = activeLink(code);
         LinkForgeProperties.LinkAccess cfg = properties.getLinkAccess();
         LinkForgeProperties.RateLimit rl = properties.getRateLimit();
         String ip = ClientIps.resolve(request, rl.isTrustXff());
@@ -1328,6 +1352,11 @@ public class ShortLinkService {
             variant.setUpdatedAt(now);
             variantMapper.insert(variant);
         }
+    }
+
+    private void replaceVariants(ShortLink link, List<LinkVariant> variants) {
+        variantMapper.delete(new LambdaQueryWrapper<LinkVariant>().eq(LinkVariant::getLinkId, link.getId()));
+        insertVariants(link, variants);
     }
 
     private static List<ShortLinkDetail.VariantView> toViews(List<LinkVariant> variants) {
@@ -1498,6 +1527,6 @@ public class ShortLinkService {
     private static ShortLinkDetail toDetail(ShortLink link) {
         return new ShortLinkDetail(link.getId(), link.getCode(), link.getOriginalUrl(), link.getTitle(),
                 link.getStatus(), link.getExpireAt(), link.getCreatedAt(), link.getUpdatedAt(),
-                link.getAccessPasswordHash() != null, null, LinkTags.split(link.getTags()));
+                link.getAccessPasswordHash() != null, null, LinkTags.split(link.getTags()), link.getLinkVersion());
     }
 }

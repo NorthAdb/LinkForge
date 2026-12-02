@@ -23,6 +23,7 @@ public class ShortLinkDetail {
     private List<VariantView> variants;
     /** Batch 3a: the link's tags as an array (empty when untagged). */
     private List<String> tags;
+    private Long version;
 
     public record VariantView(String key, String url, Integer weight, String matchRule) {
     }
