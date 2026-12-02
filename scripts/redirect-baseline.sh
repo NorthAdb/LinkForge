@@ -93,13 +93,22 @@ start_app() {
 }
 app_ready() { docker exec "$app" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /api/health HTTP/1.0\r\n\r\n" >&3; read -r line <&3; [[ "$line" == *" 200 "* ]]' 2>/dev/null; }
 consumed() { [[ $(sql "SELECT COALESCE(SUM(clicks),0) FROM lf_click_daily WHERE code='$code'") == "$1" ]]; }
-digests() {
+read_digests() {
   sql "SELECT COUNT_STAR, DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest
        WHERE SCHEMA_NAME='linkforge' AND
        (DIGEST_TEXT LIKE 'SELECT%FROM \`lf_short_link\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_click%\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_outbox\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_consumed_event\`%') ORDER BY DIGEST_TEXT"
+}
+
+digest_deltas() {
+  local after
+  after=$(read_digests)
+  awk -F '\t' '
+    NR == FNR { before[$2] = $1; next }
+    $1 > before[$2] { printf "%d\t%s\n", $1 - before[$2], $2 }
+  ' <(printf '%s\n' "$before") - <<< "$after"
 }
 
 mq() { docker exec "$broker" rabbitmqadmin -q -u linkforge -p "$password" "$@"; }
@@ -187,13 +196,15 @@ for scenario in "${scenarios[@]}"; do
   echo "scenario=$scenario method=$method sync=$sync code=$code"
   driver load "$code" "$method" "$warmup" "$concurrency"
   if [[ "$method" == GET ]]; then wait_for 600 consumed "$warmup"; fi
-  sql 'TRUNCATE performance_schema.events_statements_summary_by_digest'
+  before=$(read_digests)
   driver load "$code" "$method" "$requests" "$concurrency"
-  echo "SQL at client completion"; digests
+  echo "SQL at client completion"; digest_deltas
   expected=0
   if [[ "$method" == GET ]]; then expected=$((warmup + requests)); fi
   wait_for 900 consumed "$expected"
-  echo "SQL after consumer catch-up"; digests
+  echo "SQL after consumer catch-up"; digest_deltas
+  assert_sql "SELECT COUNT(*) FROM lf_click_log WHERE code='$code'" "$expected"
+  assert_sql "SELECT COUNT(*) FROM lf_outbox WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.code'))='$code'" "$expected"
   driver report "$code" "$expected"
   docker rm -f -v "$app" >/dev/null
 done

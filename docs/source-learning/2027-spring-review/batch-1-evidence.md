@@ -19,12 +19,12 @@ mvn -B '-Dtest=RoundThreeProbeTest,RoundThreeReturnProbeTest,RoundThreeBusinessP
 
 ### Linux 跳转基线
 
-在隔离工作树构建旧发行包，从开发分支运行夹具。Linux 客户端、应用和依赖通过同一 Docker bridge 通讯。每组重启应用，新建同目标的一条普通短链，先按该组请求方法预热。客户端不跟随跳转，每个样本同时校验 302 和完整 `Location`。MySQL 计数在预热消费者追平后清零，分别在客户端结束及追平后采样。
+在隔离工作树构建旧发行包，从开发分支运行夹具。Linux 客户端、应用和依赖通过同一 Docker bridge 通讯。每组重启应用，新建同目标的一条普通短链，先按该组请求方法预热。客户端不跟随跳转，每个样本同时校验 302 和完整 `Location`。MySQL 在预热消费者追平后取起始快照，分别用客户端结束及追平后的计数计算差值。
 
 ```bash
 git worktree add --detach ../LinkForge-t01-baseline 03939fa
 (cd ../LinkForge-t01-baseline && mvn -B -DskipTests package)
-REQUESTS=1500 WARMUP=300 CONCURRENCY=10 bash scripts/redirect-baseline.sh \
+REQUESTS=500 WARMUP=100 CONCURRENCY=10 bash scripts/redirect-baseline.sh \
   "$(cd ../LinkForge-t01-baseline && pwd)/target/linkforge-3.0.0.jar" 03939fa dev
 ```
 
