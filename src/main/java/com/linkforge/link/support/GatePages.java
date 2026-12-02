@@ -57,6 +57,25 @@ public final class GatePages {
                 """.formatted(safeUrl, safeHost, safeCode);
     }
 
+    /** Start a fresh navigation so the original form's CSP does not govern target redirects. */
+    public static String unlocked(String code) {
+        String path = "/r/" + HtmlUtils.htmlEscape(code);
+        return """
+                <!DOCTYPE html>
+                <html lang="zh">
+                <head>
+                <meta charset="utf-8">
+                <meta name="robots" content="noindex">
+                <meta http-equiv="refresh" content="0;url=%s">
+                <title>已解锁 / Unlocked</title>
+                </head>
+                <body>
+                <p><a href="%s">继续访问 / Continue</a></p>
+                </body>
+                </html>
+                """.formatted(path, path);
+    }
+
     /** B3 unlock form: the code is the only dynamic value, and never the target. */
     public static String unlock(String code, String errorMessage) {
         String safeCode = HtmlUtils.htmlEscape(code);
@@ -74,6 +93,7 @@ public final class GatePages {
                 <h1>此链接受密码保护 / This link is password-protected</h1>
                 %s
                 <form method="post" action="/r/%s/unlock">
+                <input type="hidden" name="flow" value="browser">
                 <label>密码 / Password <input type="password" name="password" required autofocus></label>
                 <button type="submit">解锁 / Unlock</button>
                 </form>

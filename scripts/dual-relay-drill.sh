@@ -103,6 +103,13 @@ run_dual_relay() {
   wait_for 25 assert_sql "SELECT status FROM lf_outbox WHERE event_id='$event'" SENT
   recovered=$((SECONDS-started))
   wait_for 25 consumed 1
+  primary_drained() {
+    local messages
+    messages=$(docker exec -u rabbitmq "$broker" rabbitmqctl -q list_queues name messages |
+      tr -d '\r' | awk '$1=="linkforge.click.queue" { print $2 }')
+    [[ "$messages" == 0 ]]
+  }
+  wait_for 15 primary_drained
   assert_sql "SELECT COUNT(*) FROM lf_consumed_event WHERE event_id='$event'" 1
   assert_sql "SELECT COUNT(*) FROM lf_click_log WHERE COALESCE(event_id,CONCAT('log-',id))='$event' AND link_version=1 AND BINARY variant='A'" 1
   assert_sql "SELECT clicks FROM lf_click_dim_daily WHERE link_id=(SELECT id FROM lf_short_link WHERE code='$code') AND dim_type='variant' AND BINARY dim_value='A'" 1

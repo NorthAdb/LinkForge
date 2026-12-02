@@ -53,7 +53,9 @@ public class RedirectController {
     public ResponseEntity<String> unlock(
             @PathVariable String code,
             @RequestParam(value = "password", required = false) String password,
+            @RequestParam(value = "flow", required = false) String flow,
             HttpServletRequest request) {
+        boolean browser = "browser".equals(flow);
         ShortLinkService.UnlockResult result = shortLinkService.unlock(code, password, request);
         if (result.unlocked()) {
             ResponseCookie cookie = ResponseCookie.from(linkAccessTokens.cookieName(code), result.cookieValue())
@@ -63,10 +65,7 @@ public class RedirectController {
                     .maxAge(Duration.ofSeconds(linkAccessTokens.ttlSeconds()))
                     .secure(request.isSecure())
                     .build();
-            return ResponseEntity.status(HttpStatus.SEE_OTHER)
-                    .header(HttpHeaders.SET_COOKIE, cookie.toString())
-                    .location(URI.create("/r/" + code))
-                    .build();
+            return unlockContinuation(code, browser, cookie);
         }
         if (result.protectedLink()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -76,9 +75,21 @@ public class RedirectController {
                     .header("X-Content-Type-Options", "nosniff")
                     .body(GatePages.unlock(code, "密码错误 / Wrong password"));
         }
-        return ResponseEntity.status(HttpStatus.SEE_OTHER)
-                .location(URI.create("/r/" + code))
-                .build();
+        return unlockContinuation(code, browser, null);
+    }
+
+    private ResponseEntity<String> unlockContinuation(String code, boolean browser, ResponseCookie cookie) {
+        ResponseEntity.BodyBuilder response = browser
+                ? ResponseEntity.ok().contentType(HTML_UTF8)
+                        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                        .header("Content-Security-Policy", GatePages.CSP)
+                        .header("Referrer-Policy", "no-referrer")
+                        .header("X-Content-Type-Options", "nosniff")
+                : ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create("/r/" + code));
+        if (cookie != null) {
+            response.header(HttpHeaders.SET_COOKIE, cookie.toString());
+        }
+        return browser ? response.body(GatePages.unlocked(code)) : response.build();
     }
 
     /** D-Bw345-51 verdicts to responses; HEAD shares every status but never a body. */

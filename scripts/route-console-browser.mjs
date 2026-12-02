@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -18,7 +20,12 @@ page.on('pageerror', error => {
 });
 const code = 'springpreview';
 const detailPath = '/api/links/' + code;
-const defaultLocation = 'https://example.com/spring-default';
+const targetServer = createServer((request, response) => {
+  response.writeHead(request.url === '/spring-default' ? 200 : 404, { 'Content-Type': 'text/plain' });
+  response.end('fixture destination');
+}).listen(0, '127.0.0.1');
+await once(targetServer, 'listening');
+const defaultLocation = 'http://127.0.0.1:' + targetServer.address().port + '/spring-default';
 const previewPath = detailPath + '/preview';
 const early = '2026-12-08T01:00:00+08:00';
 const late = '2026-12-08T03:00:00+08:00';
@@ -231,7 +238,6 @@ try {
 
   const visitor = await browser.newPage({ baseURL });
   try {
-    await visitor.route('https://example.com/**', route => route.fulfill({ body: 'fixture destination' }));
     const gate = await visitor.goto('/r/' + code);
     assert.equal(gate.status(), 200);
     const unlock = visitor.getByRole('button', { name: /解锁/ });
@@ -248,8 +254,10 @@ try {
     const redirected = visitor.waitForResponse(response => response.url().endsWith('/r/' + code)
       && response.request().method() === 'GET' && response.status() === 302);
     await unlock.click();
-    assert.equal((await allowed).status(), 303);
+    assert.equal((await allowed).status(), 200);
     assert.equal((await redirected).headers().location, defaultLocation);
+    await visitor.waitForURL(defaultLocation);
+    await visitor.getByText('fixture destination', { exact: true }).waitFor();
   } finally {
     await visitor.close();
   }
@@ -276,4 +284,5 @@ try {
   throw error;
 } finally {
   await browser.close();
+  targetServer.close();
 }

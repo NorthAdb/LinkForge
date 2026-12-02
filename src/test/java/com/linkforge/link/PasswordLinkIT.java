@@ -107,6 +107,24 @@ class PasswordLinkIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void browserUnlockStartsANewNavigationWithoutExposingTheTarget() throws Exception {
+        String code = createProtected("s3cret-pass");
+        var unlock = postForm("/r/" + code + "/unlock", "password=s3cret-pass&flow=browser", null);
+        assertEquals(200, unlock.getStatusCode().value(), unlock.getBody());
+        assertHtmlUtf8(unlock);
+        assertNull(unlock.getHeaders().getLocation());
+        assertEquals("no-store", unlock.getHeaders().getCacheControl());
+        assertTrue(unlock.getHeaders().getFirst("Content-Security-Policy").contains("form-action 'self'"));
+        assertTrue(unlock.getBody().contains("content=\"0;url=/r/" + code + "\""));
+        assertFalse(unlock.getBody().contains("example.org"));
+
+        String cookie = unlock.getHeaders().getFirst(HttpHeaders.SET_COOKIE);
+        assertNotNull(cookie);
+        var jump = getWithHeader("/r/" + code, null, HttpHeaders.COOKIE, cookie.split(";", 2)[0]);
+        assertEquals(302, jump.getStatusCode().value());
+    }
+
+    @Test
     void passwordLengthIsRejected() throws Exception {
         String token = registerForToken();
         var shortPw = postJson("/api/links",
