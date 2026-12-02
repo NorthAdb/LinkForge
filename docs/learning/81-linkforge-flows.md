@@ -1,5 +1,7 @@
 # LinkForge 核心调用链逐步追踪
 
+> 本篇是早期源码学习记录。当前架构、运行命令与版本契约见[项目 README](../../README.md)，春招验收见[任务书](../source-learning/2027-spring-review/development-plan.md)。
+
 优先级 P0（项目面试的核心资产），目标层级 L3（能白板复述、能说断点位置、能设计验证实验）。
 
 本文是读代码时的逐站地图。[80-linkforge-architecture.md](80-linkforge-architecture.md) 回答「东西在哪」，本文回答「一步怎么走到下一步」，[82-linkforge-decisions.md](82-linkforge-decisions.md) 回答「为什么这么设计」。机制本身的深讲分散在专题档，每一步旁边给链接，本文不重复展开。

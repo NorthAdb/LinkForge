@@ -1,5 +1,7 @@
 # LinkForge 项目地图：进代码前的技术栈、模块与数据
 
+> 本篇是早期源码学习记录。当前架构、运行命令与版本契约见[项目 README](../../README.md)，春招验收见[任务书](../source-learning/2027-spring-review/development-plan.md)。
+
 本文是「读代码前的地图」。地图只回答三个问题：**东西在哪、为什么在那、和谁相连**。每条调用链逐步怎么走，是 [81-linkforge-flows.md](81-linkforge-flows.md) 的事；每个设计为什么这么定，是 [82-linkforge-decisions.md](82-linkforge-decisions.md) 的事。本文不重复展开，只给方向和出处。
 
 文中所有类名、表名、配置项都逐一对过仓库源码；数量（几张表、几个类）都是数出来的，不是估的。

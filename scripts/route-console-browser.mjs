@@ -11,7 +11,7 @@ const dependencies = process.env.BROWSER_DEPENDENCIES;
 assert(baseURL && password && dependencies, 'browser fixture environment is incomplete');
 const { chromium } = createRequire(resolve(dependencies, 'package.json'))('playwright');
 const browser = await chromium.launch();
-const page = await browser.newPage({ baseURL });
+const page = await browser.newPage({ baseURL, viewport: { width: 1280, height: 900 } });
 page.setDefaultTimeout(15_000);
 const pageErrors = [];
 page.on('pageerror', error => {
@@ -197,8 +197,13 @@ try {
     const response = await page.request.get(reportPath, { headers });
     assert.equal(response.status(), 200);
     const report = (await response.json()).data;
-    if (Number(report.totalClicks) >= 3) break;
-    assert(Date.now() < deadline, 'version report did not include all three visits: ' + JSON.stringify(report));
+    const breakdown = await page.request.get(detailPath + '/stats/breakdown?dim=device&days=30', { headers });
+    assert.equal(breakdown.status(), 200);
+    const buckets = (await breakdown.json()).data;
+    const aggregateClicks = buckets.reduce((sum, bucket) => sum + Number(bucket.clicks), 0);
+    if (Number(report.totalClicks) === 3 && aggregateClicks === 3) break;
+    assert(Date.now() < deadline, 'expected three persisted and aggregated clicks, got '
+      + report.totalClicks + ' and ' + aggregateClicks);
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   await page.locator('#daysSel').selectOption('30');
@@ -208,8 +213,8 @@ try {
   await rows.first().waitFor();
   const observedRows = await rows.evaluateAll(items => items.map(row => Array.from(row.cells, cell => cell.textContent)));
   assert.deepEqual(observedRows.sort(), expectedRows);
-  await page.locator('#versionClickReport').scrollIntoViewIfNeeded();
-  await page.locator('#detailOverlay .dialog').screenshot({ path: 'target/browser/route-version-report.png' });
+  await page.locator('#versionClickReport').evaluate(report => report.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: 'target/browser/route-version-report.png' });
   console.log('PASS console report v1, v2/' + publishedVariant + ' and v5 each contain one visit');
   await page.waitForFunction(() => {
     const image = document.querySelector('#qrImg');

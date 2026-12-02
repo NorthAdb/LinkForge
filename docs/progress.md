@@ -1788,3 +1788,13 @@ grep 复查确认：仓库无 AI/向量/LLM/pgvector/Supabase 依赖（pom 无�
 - **测试与迁移**：508 = 226 + 280 + 2。Flyway 最高仍是 V15。没有新迁移。
 - **叙事**：README、resume、demo-talk、backlog 改成冻结后的说法。v2.0.0 是上一版 tag；C5 那次冻结已经解冻过；FE 波不是当前控制台的全部。延期项保持登记。
 - **压测**：不把 `docs/bench.md` 的 Windows 历史数字写成 3.0.0 的成绩。B10 仍未跑。
+
+## 2027 春招项目开发
+
+各任务以提交号、环境和验收产物为准。此前章节保留各自的日期和版本。
+
+- T01–T04 记录旧缺陷、纯 prod 发行包、消息退回和精确分桶。[第一批](source-learning/2027-spring-review/batch-1-evidence.md)
+- T05–T07 固定并发停用、发布与回滚、双实例一致性。[第二批](source-learning/2027-spring-review/batch-2-evidence.md)
+- T08–T11 验证规则预览、版本归因、独立对账与控制台演示。[第三批](source-learning/2027-spring-review/batch-3-evidence.md)
+- T12–T13 验证双 Relay 接管、真实积压告警、同负载性能和慢库峰值。[第四批](source-learning/2027-spring-review/batch-4-evidence.md)
+- T14–T15 记录 RabbitMQ 升级和冷恢复、干净 Linux 复跑、完整浏览器走查。[第五批](source-learning/2027-spring-review/batch-5-evidence.md)

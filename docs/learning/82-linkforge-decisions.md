@@ -1,5 +1,7 @@
 # LinkForge 设计决策与故障案例
 
+> 本篇是早期源码学习记录。当前架构、运行命令与版本契约见[项目 README](../../README.md)，春招验收见[任务书](../source-learning/2027-spring-review/development-plan.md)。
+
 这是面试追问的弹药库。面试官问「为什么不用 X」的时候，答得上来靠的不是背结论，而是知道每个选择放弃了什么。本章把项目的关键决策写成统一格式，把修过的故障写成完整故事。目标层级 L3：每个决策能五段作答，每个故障能讲出排查链。
 
 证据来源：源码注释、`docs/progress.md`（每轮决策表与红史）、`docs/backlog.md`（后置项与理由）、`docs/bench.md`（压测数字）。正文区分四类事实：Java 语言行为、Spring/MyBatis 等框架行为、LinkForge 业务逻辑、推断（标注「据代码推断」或「估算」）。
