@@ -55,9 +55,10 @@ public class ClickOutboxRelay {
                 try {
                     ClickEvent event = objectMapper.readValue(row.getPayload(), ClickEvent.class);
                     clickEventPublisher.publish(event);
-                    outboxMapper.markSent(row.getId());
-                    sent++;
-                    meterRegistry.counter("linkforge.outbox.sent").increment();
+                    if (outboxMapper.markSent(row.getId()) > 0) {
+                        sent++;
+                        meterRegistry.counter("linkforge.outbox.sent").increment();
+                    }
                 } catch (Exception ex) {
                     outboxMapper.markRetry(row.getId(), backoffSeconds(row.getAttempts()));
                     log.warn("outbox relay deferred event={} attempt={}: {}",

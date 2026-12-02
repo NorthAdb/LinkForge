@@ -1,16 +1,21 @@
 package com.linkforge.config;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
 
 @Data
 @Component
+@Validated
 @ConfigurationProperties(prefix = "linkforge")
 public class LinkForgeProperties {
 
+    @Valid
     private Jwt jwt = new Jwt();
     private Auth auth = new Auth();
     /** C1 wave B: origin scanners see in QR/share material; trailing slash trimmed on use. */
@@ -119,6 +124,7 @@ public class LinkForgeProperties {
 
     @Data
     public static class Jwt {
+        @NotBlank(message = "JWT_SECRET is required")
         private String secret;
         private long expireHours = 1;
     }

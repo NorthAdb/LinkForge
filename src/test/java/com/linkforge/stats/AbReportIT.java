@@ -2,6 +2,8 @@ package com.linkforge.stats;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.linkforge.AbstractIntegrationTest;
+import com.linkforge.stats.mq.ClickEvent;
+import com.linkforge.stats.service.ClickStatsService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,8 +16,11 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -34,6 +39,9 @@ class AbReportIT extends AbstractIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private ClickStatsService stats;
 
     private final List<Long> seededLinkIds = new ArrayList<>();
 
@@ -98,6 +106,48 @@ class AbReportIT extends AbstractIntegrationTest {
             }
         }
         throw new AssertionError("no row for variant " + key + " in " + data);
+    }
+
+    @Test
+    void variantKeysUseExactCaseInTheConsumerAndReport() throws Exception {
+        String token = registerForToken();
+        var create = postJson("/api/links", """
+                {"originalUrl":"https://example.com/base","variants":[
+                    {"key":"A","url":"https://example.com/1","weight":1},
+                    {"key":"a","url":"https://example.com/2","weight":1}]}
+                """, token);
+        assertEquals(200, create.getStatusCode().value(), create.getBody());
+        String code = body(create).path("data").path("code").asText();
+        long linkId = jdbc.queryForObject("SELECT id FROM lf_short_link WHERE code = ?", Long.class, code);
+        long tenantId = jdbc.queryForObject("SELECT tenant_id FROM lf_short_link WHERE id = ?", Long.class, linkId);
+        var time = LocalDateTime.now();
+        for (String key : List.of("A", "A", "a", "a", "a")) {
+            var event = new ClickEvent(UUID.randomUUID().toString(), tenantId, linkId, code, null,
+                    "127.0.0.1", "example", null, time, key);
+            assertTrue(stats.consume(event));
+            assertFalse(stats.consume(event));
+        }
+
+        var report = report(token, code);
+        var observed = new TreeMap<String, Long>();
+        for (JsonNode row : report.path("variants")) {
+            observed.put(row.path("key").asText(), row.path("observed").asLong());
+        }
+        assertEquals(Map.of("A", 2L, "a", 3L), observed);
+        assertEquals(5, report.path("totalClicks").asLong());
+        for (String table : List.of("lf_click_log", "lf_click_dim_daily")) {
+            boolean detail = table.equals("lf_click_log");
+            String query = detail
+                    ? "SELECT variant AS bucket, 1 AS clicks FROM lf_click_log WHERE link_id = ?"
+                    : "SELECT dim_value AS bucket, clicks FROM lf_click_dim_daily WHERE link_id = ? AND dim_type = 'variant'";
+            var counts = new TreeMap<String, Long>();
+            jdbc.query(query, rs -> {
+                counts.merge(rs.getString("bucket"), rs.getLong("clicks"), Long::sum);
+            }, linkId);
+            assertEquals(observed, counts, table);
+        }
+        assertEquals(5L, jdbc.queryForObject(
+                "SELECT SUM(clicks) FROM lf_click_daily WHERE link_id = ?", Long.class, linkId));
     }
 
     @Test

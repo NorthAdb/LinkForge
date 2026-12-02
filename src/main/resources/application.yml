@@ -22,6 +22,22 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: true
     baseline-version: 1
+  rabbitmq:
+    # The outbox relay marks SENT only after the broker acks without a return.
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        # Consumer runs by default now that the real consumer is in place.
+        auto-startup: ${LINKFORGE_MQ_LISTENER_AUTO_STARTUP:true}
+        # Errored messages go to the dead-letter queue instead of hot-looping.
+        default-requeue-rejected: ${LINKFORGE_MQ_DEFAULT_REQUEUE_REJECTED:false}
+  jackson:
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false
 
 management:
   endpoints:
@@ -52,43 +68,6 @@ management:
       slo:
         http.server.requests: 5ms,10ms,25ms,50ms,100ms,250ms,500ms,1s
 
----
-spring:
-  config:
-    activate:
-      on-profile: dev
-  datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/linkforge?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
-    username: ${SPRING_DATASOURCE_USERNAME:linkforge}
-    password: ${SPRING_DATASOURCE_PASSWORD}
-    driver-class-name: com.mysql.cj.jdbc.Driver
-  data:
-    redis:
-      host: ${SPRING_DATA_REDIS_HOST:localhost}
-      port: ${SPRING_DATA_REDIS_PORT:6379}
-      password: ${SPRING_DATA_REDIS_PASSWORD:}
-  rabbitmq:
-    host: ${SPRING_RABBITMQ_HOST:localhost}
-    port: ${SPRING_RABBITMQ_PORT:5672}
-    username: ${SPRING_RABBITMQ_USERNAME:linkforge}
-    password: ${SPRING_RABBITMQ_PASSWORD}
-    # A7 audit S1: correlated confirms + mandatory returns; the outbox relay marks
-    # SENT only after the broker acks.
-    publisher-confirm-type: correlated
-    publisher-returns: true
-    template:
-      mandatory: true
-    listener:
-      simple:
-        # Consumer runs by default now that the real consumer is in place.
-        auto-startup: ${LINKFORGE_MQ_LISTENER_AUTO_STARTUP:true}
-        # Errored messages go to the dead-letter queue instead of hot-looping.
-        default-requeue-rejected: ${LINKFORGE_MQ_DEFAULT_REQUEUE_REJECTED:false}
-  jackson:
-    time-zone: Asia/Shanghai
-    serialization:
-      write-dates-as-timestamps: false
-
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
@@ -106,7 +85,7 @@ server:
 
 linkforge:
   jwt:
-    secret: ${JWT_SECRET}
+    secret: ${JWT_SECRET:}
     expire-hours: ${JWT_EXPIRE_HOURS:1}
   auth:
     # Batch 2a: refresh-token lifetime (rotation + reuse detection in lf_refresh_token)
@@ -194,10 +173,10 @@ linkforge:
     reconcile-fixed-delay-ms: ${LINKFORGE_MQ_RECONCILE_FIXED_DELAY_MS:30000}
     reconcile-initial-delay-ms: ${LINKFORGE_MQ_RECONCILE_INITIAL_DELAY_MS:15000}
   bootstrap:
-    enabled: true
+    enabled: ${LINKFORGE_BOOTSTRAP_ENABLED:true}
     tenant-name: ${LINKFORGE_BOOTSTRAP_TENANT:demo}
     username: ${LINKFORGE_BOOTSTRAP_USERNAME:admin}
-    password: ${LINKFORGE_BOOTSTRAP_PASSWORD}
+    password: ${LINKFORGE_BOOTSTRAP_PASSWORD:}
   rate-limit:
     register-max: ${LINKFORGE_REGISTER_MAX:5}
     register-window-seconds: ${LINKFORGE_REGISTER_WINDOW_SECONDS:600}
@@ -283,6 +262,27 @@ logging:
   # (CorrelationIdFilter fills the MDC; empty outside a request).
   pattern:
     level: "%5p [%X{cid}]"
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/linkforge?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${SPRING_DATASOURCE_USERNAME:linkforge}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      password: ${SPRING_DATA_REDIS_PASSWORD:}
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:linkforge}
+    password: ${SPRING_RABBITMQ_PASSWORD}
 
 ---
 spring:

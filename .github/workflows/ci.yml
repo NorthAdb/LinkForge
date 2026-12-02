@@ -22,3 +22,12 @@ jobs:
           restore-keys: ${{ runner.os }}-m2-
       - name: Build, unit and Testcontainers integration tests
         run: mvn -B verify
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Console API contracts
+        run: node scripts/ui-contract-test.mjs
+      - name: Prod release smoke
+        run: |
+          jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
+          bash scripts/redirect-baseline.sh "$jar" "$GITHUB_SHA" prod-smoke

@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# Isolated Docker Linux topology, also runnable from Git Bash with Docker Desktop.
+set -euo pipefail
+export MSYS_NO_PATHCONV=1
+cd "$(dirname "$0")/.."
+
+jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke]}
+commit=${2:?Record the source commit}
+profile=${3:-dev}
+mode=benchmark
+if [[ "$profile" == prod-smoke ]]; then mode=smoke; profile=prod; fi
+[[ -f "$jar" && "$profile" =~ ^(dev|prod)$ ]]
+if command -v cygpath >/dev/null; then jar=$(cygpath -aw "$jar"); fi
+stack="lf-redirect-$$"
+mysql="$stack-mysql"
+redis="$stack-redis"
+broker="$stack-rabbit"
+app="$stack-app"
+java_image=${JAVA_IMAGE:-eclipse-temurin:17-jre}
+node_image=${NODE_IMAGE:-node:22.23.5-bookworm-slim}
+password=local-isolated-fixture-only
+requests=${REQUESTS:-1500}
+warmup=${WARMUP:-300}
+concurrency=${CONCURRENCY:-10}
+
+cleanup() {
+  local code=$?
+  if (( code != 0 )) && docker container inspect "$app" >/dev/null 2>&1; then
+    docker logs --tail 40 "$app" 2>&1 || true
+  fi
+  docker rm -f -v "$app" "$broker" "$redis" "$mysql" >/dev/null 2>&1 || true
+  docker network rm "$stack" >/dev/null 2>&1 || true
+}
+docker network create "$stack" >/dev/null
+trap cleanup EXIT
+docker run -d --name "$mysql" --network "$stack" --network-alias mysql --cpus 2 --memory 2g \
+  --tmpfs /var/lib/mysql -e MYSQL_ROOT_PASSWORD="$password" -e MYSQL_DATABASE=linkforge \
+  -e MYSQL_USER=linkforge -e MYSQL_PASSWORD="$password" mysql:8.0 \
+  --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --performance-schema=ON >/dev/null
+docker run -d --name "$redis" --network "$stack" --network-alias redis --cpus 1 --memory 256m redis:7-alpine >/dev/null
+docker run -d --name "$broker" --network "$stack" --network-alias rabbit --cpus 1 --memory 768m \
+  -e RABBITMQ_DEFAULT_USER=linkforge -e RABBITMQ_DEFAULT_PASS="$password" rabbitmq:3.13-management-alpine >/dev/null
+
+sql() { docker exec -e MYSQL_PWD="$password" "$mysql" mysql -NBr -uroot linkforge -e "$1"; }
+driver() {
+  docker run --rm -i --network "$stack" --cpus 1 --memory 256m \
+    -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" "$node_image" node --input-type=module - "$@" < scripts/redirect-baseline.mjs
+}
+wait_for() {
+  local timeout=$1
+  shift
+  local deadline=$((SECONDS + timeout))
+  until "$@"; do
+    if (( SECONDS >= deadline )); then
+      echo "Timed out after ${timeout}s waiting for $1" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+db_ready() { docker exec "$mysql" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h 127.0.0.1 -ulinkforge linkforge -e "SELECT 1"' >/dev/null 2>&1; }
+wait_for 120 db_ready
+broker_ready() { docker exec -u rabbitmq "$broker" rabbitmq-diagnostics -q check_running >/dev/null 2>&1; }
+wait_for 120 broker_ready
+for image in "$java_image" "$node_image"; do
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+done
+echo "source=$commit profile=$profile requests=$requests warmup=$warmup concurrency=$concurrency"
+docker info --format 'kernel={{.KernelVersion}} arch={{.Architecture}} cpu={{.NCPU}} memoryBytes={{.MemTotal}}'
+docker image inspect --format '{{.RepoTags}} {{.Id}}' "$java_image" "$node_image" mysql:8.0 redis:7-alpine rabbitmq:3.13-management-alpine
+docker run --rm "$java_image" java -version
+
+start_app() {
+  local jwt=()
+  if [[ "${2:-}" != missing-jwt ]]; then
+    jwt=(-e JWT_SECRET=linkforge-isolated-benchmark-signing-key-only)
+  fi
+  docker create --name "$app" --network "$stack" --network-alias app --cpus 2 --memory 1g \
+    -e SPRING_PROFILES_ACTIVE="$profile" -e TZ=Asia/Shanghai \
+    -e 'SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/linkforge?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai' \
+    -e SPRING_DATASOURCE_USERNAME=linkforge -e SPRING_DATASOURCE_PASSWORD="$password" \
+    -e SPRING_DATA_REDIS_HOST=redis -e SPRING_RABBITMQ_HOST=rabbit \
+    -e SPRING_RABBITMQ_USERNAME=linkforge -e SPRING_RABBITMQ_PASSWORD="$password" \
+    "${jwt[@]}" -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" \
+    -e LINKFORGE_LOGIN_RATE_MAX=100 -e LINKFORGE_LOGIN_ACCOUNT_RATE_MAX=100 \
+    -e LINKFORGE_REDIRECT_RATE_MAX=1000000 -e LINKFORGE_MQ_RELAY_FIXED_DELAY_MS=500 \
+    -e LINKFORGE_MQ_RECONCILE_INITIAL_DELAY_MS=3600000 -e LINKFORGE_MQ_RELAY_BATCH_SIZE=100 \
+    -e LINKFORGE_SYNC_CLICK_ENABLED="$1" -e LINKFORGE_METRICS_SCRAPE_TOKEN="$password" \
+    "$java_image" java -Xms256m -Xmx512m -jar /linkforge.jar >/dev/null
+  docker cp "$jar" "$app:/linkforge.jar"
+  docker start "$app" >/dev/null
+  if [[ "${2:-}" != missing-jwt ]]; then wait_for 120 app_ready; fi
+}
+app_ready() { docker exec "$app" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /api/health HTTP/1.0\r\n\r\n" >&3; read -r line <&3; [[ "$line" == *" 200 "* ]]' 2>/dev/null; }
+consumed() { [[ $(sql "SELECT COALESCE(SUM(clicks),0) FROM lf_click_daily WHERE code='$code'") == "$1" ]]; }
+read_digests() {
+  sql "SELECT COUNT_STAR, DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest
+       WHERE SCHEMA_NAME='linkforge' AND
+       (DIGEST_TEXT LIKE 'SELECT%FROM \`lf_short_link\`%'
+        OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_click%\`%'
+        OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_outbox\`%'
+        OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_consumed_event\`%') ORDER BY DIGEST_TEXT"
+}
+
+digest_deltas() {
+  local after
+  after=$(read_digests)
+  awk -F '\t' '
+    NR == FNR { before[$2] = $1; next }
+    $1 > before[$2] { printf "%d\t%s\n", $1 - before[$2], $2 }
+  ' <(printf '%s\n' "$before") - <<< "$after"
+}
+
+mq() { docker exec "$broker" rabbitmqadmin -q -u linkforge -p "$password" "$@"; }
+publish() {
+  mq publish exchange=linkforge.click.exchange routing_key=click.recorded payload="$1" \
+    'properties={"content_type":"application/json"}'
+}
+assert_sql() {
+  local actual
+  actual=$(sql "$1")
+  if [[ "$actual" != "$2" ]]; then
+    printf 'SQL assertion failed: expected [%s], got [%s]\n' "$2" "$actual" >&2
+    return 1
+  fi
+}
+
+prod_smoke() {
+  start_app false missing-jwt
+  [[ "$(docker wait "$app")" != 0 ]]
+  docker logs "$app" 2>&1 | grep -F 'JWT_SECRET' | head -1
+  docker rm -f -v "$app" >/dev/null
+  start_app false
+  docker logs "$app" 2>&1 | grep -F 'profile is active: "prod"'
+
+  code=$(driver create)
+  mq delete binding source=linkforge.click.exchange destination_type=queue \
+    destination=linkforge.click.queue properties_key=click.recorded
+  driver load "$code" GET 1 1
+  wait_for 60 assert_sql "SELECT COUNT(*) FROM lf_outbox WHERE status='PENDING' AND attempts>0 AND sent_at IS NULL" 1
+  assert_sql "SELECT COUNT(*) FROM lf_consumed_event" 0
+  docker logs "$app" 2>&1 | grep -F '312 NO_ROUTE' | head -1
+  sql "SELECT event_id,status,attempts,sent_at FROM lf_outbox"
+  mq declare binding source=linkforge.click.exchange destination_type=queue \
+    destination=linkforge.click.queue routing_key=click.recorded
+  wait_for 60 consumed 1
+  assert_sql "SELECT COUNT(*) FROM lf_outbox WHERE status='SENT' AND sent_at IS NOT NULL" 1
+  sql "SELECT event_id,status,attempts,sent_at FROM lf_outbox"
+  assert_sql "SELECT COUNT(*) FROM lf_consumed_event WHERE event_id=(SELECT event_id FROM lf_outbox)" 1
+  driver report "$code" 1
+  local scrape
+  scrape=$(driver scrape)
+  [[ "$scrape" =~ ^linkforge_outbox_sent_total.*' 1.0'$ ]]
+  printf '%s\n' "$scrape"
+  publish "$(sql "SELECT payload FROM lf_outbox")"
+
+  code=$(driver create-variants)
+  local link_id tenant_id time key payload i
+  read -r link_id tenant_id < <(sql "SELECT id,tenant_id FROM lf_short_link WHERE code='$code'")
+  time=$(sql "SELECT DATE_FORMAT(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 8 HOUR),'%Y-%m-%dT%H:%i:%s')")
+  for i in {1..5}; do
+    key=a; if (( i <= 2 )); then key=A; fi
+    payload="{\"eventId\":\"prod-variant-$i\",\"tenantId\":$tenant_id,\"linkId\":$link_id,\"code\":\"$code\",\"clickedAt\":\"$time\",\"variant\":\"$key\"}"
+    publish "$payload"
+    publish "$payload"
+  done
+  # A valid JSON event with no linkId reaches the consumer transaction and
+  # fails on the click-log NOT NULL constraint. This exercises the listener's
+  # requeue policy rather than the converter's unconditional fatal rejection.
+  publish "{\"eventId\":\"prod-missing-link-id\",\"tenantId\":$tenant_id,\"code\":\"$code\",\"clickedAt\":\"$time\"}"
+  dlq_ready() { [[ "$(mq -f tsv list queues name messages | tr -d '\r' | awk '$1=="linkforge.click.dlq" {print $2}')" == 1 ]]; }
+  wait_for 60 dlq_ready
+  echo "consumer rejection reached DLQ once"
+  assert_sql "SELECT COUNT(*) FROM lf_consumed_event" 6
+  assert_sql "SELECT SUM(clicks) FROM lf_click_daily" 6
+  assert_sql "SELECT variant,COUNT(*) FROM lf_click_log WHERE link_id=$link_id GROUP BY variant,BINARY variant ORDER BY BINARY variant" $'A\t2\na\t3'
+  assert_sql "SELECT dim_value,clicks FROM lf_click_dim_daily WHERE link_id=$link_id AND dim_type='variant' ORDER BY BINARY dim_value" $'A\t2\na\t3'
+  driver variant-report "$code"
+  echo "PROD SMOKE OK"
+}
+
+if [[ "$mode" == smoke ]]; then prod_smoke; exit; fi
+
+read -r -a scenarios <<< "${SCENARIOS:-head default-get outbox-get}"
+for scenario in "${scenarios[@]}"; do
+  method=GET; sync=true
+  case "$scenario" in
+    head) method=HEAD ;;
+    default-get) ;;
+    outbox-get) sync=false ;;
+    *) echo "Unknown scenario $scenario" >&2; exit 1 ;;
+  esac
+  start_app "$sync"
+  code=$(driver create)
+  [[ "$code" =~ ^[A-Za-z0-9]+$ ]]
+  echo "scenario=$scenario method=$method sync=$sync code=$code"
+  driver load "$code" "$method" "$warmup" "$concurrency"
+  if [[ "$method" == GET ]]; then wait_for 600 consumed "$warmup"; fi
+  before=$(read_digests)
+  driver load "$code" "$method" "$requests" "$concurrency"
+  echo "SQL at client completion"; digest_deltas
+  expected=0
+  if [[ "$method" == GET ]]; then expected=$((warmup + requests)); fi
+  wait_for 900 consumed "$expected"
+  echo "SQL after consumer catch-up"; digest_deltas
+  assert_sql "SELECT COUNT(*) FROM lf_click_log WHERE code='$code'" "$expected"
+  assert_sql "SELECT COUNT(*) FROM lf_outbox WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.code'))='$code'" "$expected"
+  driver report "$code" "$expected"
+  docker rm -f -v "$app" >/dev/null
+done
