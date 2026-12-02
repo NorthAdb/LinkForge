@@ -23,7 +23,7 @@ public class HttpUriTagAllowList {
             "/r/{code}", "/r/{code}/unlock",
             "/api/links", "/api/links/{code}", "/api/links/{code}/stats",
             "/api/links/{code}/versions", "/api/links/{code}/versions/{version}",
-            "/api/links/{code}/versions/{version}/rollback",
+            "/api/links/{code}/versions/{version}/rollback", "/api/links/{code}/preview",
             "/api/links/{code}/stats/breakdown", "/api/links/{code}/clicks",
             "/api/links/export",
             // C1 wave B: qr.png and qr-share must not collapse into UNKNOWN (javadoc above)

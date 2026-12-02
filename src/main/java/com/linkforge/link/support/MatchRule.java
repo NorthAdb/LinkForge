@@ -319,6 +319,13 @@ public final class MatchRule {
      */
     public static List<LinkVariant> filterCandidates(List<LinkVariant> variants, String device,
                                                      String os, String language, Instant now) {
+        return selectCandidates(variants, device, os, language, now).candidates();
+    }
+
+    public record CandidateSelection(List<LinkVariant> candidates, boolean fallbackToAll) {}
+
+    public static CandidateSelection selectCandidates(List<LinkVariant> variants, String device,
+                                                       String os, String language, Instant now) {
         List<LinkVariant> candidates = new ArrayList<>(variants.size());
         for (LinkVariant variant : variants) {
             MatchRule rule = parseLenient(variant.getMatchRule());
@@ -326,6 +333,7 @@ public final class MatchRule {
                 candidates.add(variant);
             }
         }
-        return candidates.isEmpty() ? variants : candidates;
+        boolean fallback = candidates.isEmpty() && !variants.isEmpty();
+        return new CandidateSelection(fallback ? variants : candidates, fallback);
     }
 }

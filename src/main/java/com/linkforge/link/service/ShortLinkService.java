@@ -16,6 +16,8 @@ import com.linkforge.config.LinkForgeProperties;
 import com.linkforge.link.dto.CreateShortLinkRequest;
 import com.linkforge.link.dto.CreateShortLinkResponse;
 import com.linkforge.link.dto.ImportResponse;
+import com.linkforge.link.dto.LinkPreviewRequest;
+import com.linkforge.link.dto.LinkPreviewResponse;
 import com.linkforge.link.dto.ShortLinkDetail;
 import com.linkforge.link.dto.UpdateShortLinkRequest;
 import com.linkforge.link.dto.VariantSpec;
@@ -960,6 +962,46 @@ public class ShortLinkService {
         }
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public LinkPreviewResponse preview(String code, LinkPreviewRequest request) {
+        ShortLink owned = getOwnedLink(code);
+        if (request.draft() != null && request.version() != null) {
+            throw new BizException("select either a draft or a published version");
+        }
+        if (!MatchRule.DEVICES.contains(request.device()) || !MatchRule.OS_VALUES.contains(request.os())) {
+            throw new BizException("unsupported preview device or operating system");
+        }
+
+        Long version = null;
+        String originalUrl;
+        List<LinkVariant> variants;
+        if (request.draft() != null) {
+            originalUrl = request.draft().originalUrl().trim();
+            LinkValidations.requireHttpUrl(originalUrl);
+            rejectBlockedTarget(originalUrl);
+            variants = validateVariants(request.draft().variants());
+        } else {
+            version = request.version() == null ? owned.getLinkVersion() : request.version();
+            Snapshot snapshot = versionHistory.get(owned, version);
+            originalUrl = snapshot.originalUrl();
+            variants = routeVariants(snapshot);
+        }
+
+        var selection = MatchRule.selectCandidates(variants, request.device(), request.os(),
+                MatchRule.primaryTag(request.language()), request.at().toInstant());
+        if (selection.candidates().isEmpty()) {
+            return new LinkPreviewResponse(version, originalUrl, LinkPreviewResponse.Fallback.SINGLE_TARGET,
+                    List.of());
+        }
+        int totalWeight = selection.candidates().stream().mapToInt(LinkVariant::getWeight).sum();
+        var candidates = selection.candidates().stream()
+                .map(v -> new LinkPreviewResponse.Candidate(v.getVariantKey(), v.getTargetUrl(),
+                        v.getWeight(), (double) v.getWeight() / totalWeight))
+                .toList();
+        return new LinkPreviewResponse(version, originalUrl,
+                selection.fallbackToAll() ? LinkPreviewResponse.Fallback.NO_MATCH_USE_ALL : null, candidates);
+    }
+
     public List<Snapshot> versions(String code, Long beforeVersion) {
         return versionHistory.list(getOwnedLink(code), beforeVersion);
     }
@@ -1210,7 +1252,17 @@ public class ShortLinkService {
         if (snapshot.variants().isEmpty()) {
             return null;
         }
-        List<LinkVariant> variants = snapshot.variants().stream().map(view -> {
+        String userAgent = request.getHeader("User-Agent");
+        List<LinkVariant> candidates = MatchRule.filterCandidates(routeVariants(snapshot),
+                ClickDimensions.device(userAgent),
+                ClickDimensions.os(userAgent),
+                MatchRule.primaryTag(request.getHeader("Accept-Language")),
+                Instant.now());
+        return VariantPicker.pick(candidates, ThreadLocalRandom.current()::nextDouble);
+    }
+
+    private static List<LinkVariant> routeVariants(Snapshot snapshot) {
+        return snapshot.variants().stream().map(view -> {
             var variant = new LinkVariant();
             variant.setVariantKey(view.key());
             variant.setTargetUrl(view.url());
@@ -1218,13 +1270,6 @@ public class ShortLinkService {
             variant.setMatchRule(view.matchRule());
             return variant;
         }).toList();
-        String userAgent = request.getHeader("User-Agent");
-        List<LinkVariant> candidates = MatchRule.filterCandidates(variants,
-                ClickDimensions.device(userAgent),
-                ClickDimensions.os(userAgent),
-                MatchRule.primaryTag(request.getHeader("Accept-Language")),
-                Instant.now());
-        return VariantPicker.pick(candidates, ThreadLocalRandom.current()::nextDouble);
     }
 
     /** B3: the unlock cookie for this code, or null when the request carries none. */
