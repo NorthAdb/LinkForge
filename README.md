@@ -278,6 +278,10 @@ PowerShell 里通常没有 `bash`。Git 默认只把 `Git\cmd` 放进 PATH。打
 - **本机开 Clash/Surge fake-IP**：198.18.0.0/15 段会被 Webhook SSRF 防护拒掉，保存公网 webhook 目标返回 400；联调前关 fake-IP 或改 redir-host。
 - **jar 名随版本走**：v3.0.0 的产物是 `target/linkforge-3.0.0.jar`。v2.0.0 的 tag 仍对应旧文件名 `linkforge-2.0.0.jar`。
 
+### 2027 春招 · 投放演示
+
+在同一条短链上预览候选、发布、处理并发停用、恢复并回滚，然后在统计页核对每个实际生效版本的点击。另一个命令独立复核同一批已知事件的消息恢复、去重和分桶。[Linux 复跑命令与证据](docs/source-learning/2027-spring-review/batch-3-evidence.md) · [三分钟讲稿](docs/demo-talk.md#2027-春招短讲--3-分钟讲清一个案例)
+
 ### 面试 Demo 五步（可照读）
 
 10–15 分钟现场口播（计时、每步说什么、失败了怎么收、哪些数字不要报）见 [docs/demo-talk.md](docs/demo-talk.md)。简历粘贴稿见 [docs/resume.md](docs/resume.md)。
