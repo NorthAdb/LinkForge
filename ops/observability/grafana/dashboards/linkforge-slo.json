@@ -183,7 +183,7 @@
       "datasource": { "type": "prometheus", "uid": "linkforge-prom" },
       "targets": [
         { "expr": "linkforge_webhook_pending", "legendFormat": "pending" },
-        { "expr": "linkforge_webhook_failed_total", "legendFormat": "failed" },
+        { "expr": "linkforge_webhook_failed", "legendFormat": "failed rows" },
         { "expr": "sum by (result) (rate(linkforge_webhook_delivery_total[5m]))", "legendFormat": "{{result}}" },
         { "expr": "rate(linkforge_webhook_blocked_total[5m])", "legendFormat": "blocked" },
         { "expr": "sum by (reason) (rate(linkforge_webhook_relay_skipped_total[5m]))", "legendFormat": "skipped {{reason}}" }
@@ -253,6 +253,20 @@
         { "expr": "hikaricp_connections_active", "legendFormat": "active" },
         { "expr": "hikaricp_connections_pending", "legendFormat": "pending" }
       ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Oldest pending delivery and time since successful sample",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 71 },
+      "id": 16,
+      "datasource": { "type": "prometheus", "uid": "linkforge-prom" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "expr": "linkforge_outbox_oldest_pending_seconds", "legendFormat": "{{instance}} Outbox oldest" },
+        { "expr": "linkforge_webhook_oldest_pending_seconds", "legendFormat": "{{instance}} Webhook oldest" },
+        { "expr": "clamp_min(time() - linkforge_backlog_sampled_timestamp_seconds, 0) and (linkforge_backlog_sampled_timestamp_seconds > 0)", "legendFormat": "{{instance}} time since sample" },
+        { "expr": "linkforge_backlog_sampled_timestamp_seconds == bool 0", "legendFormat": "{{instance}} awaiting first sample (1)" }
+      ]
     }
   ],
   "refresh": "10s",
@@ -263,6 +277,6 @@
   "timezone": "browser",
   "title": "LinkForge SLO (Demo targets, not a production promise)",
   "uid": "linkforge-slo",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }

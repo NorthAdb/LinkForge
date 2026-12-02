@@ -1,0 +1,17 @@
+groups:
+  - name: linkforge-backlog
+    rules:
+      - alert: LinkForgeOutboxPendingTooOld
+        expr: |
+          (linkforge_outbox_oldest_pending_seconds > 120)
+          and on (job, instance) (linkforge_outbox_pending > 0)
+          and on (job, instance) (time() - linkforge_backlog_sampled_timestamp_seconds <= 60)
+        annotations:
+          summary: "Outbox has pending rows older than two minutes"
+          description: "Inspect pending age and retry attempts in lf_outbox for the oldest event IDs."
+      - alert: LinkForgeBacklogSampleStalled
+        expr: time() - linkforge_backlog_sampled_timestamp_seconds > 60
+        for: 30s
+        annotations:
+          summary: "Backlog sampler has no recent successful sample"
+          description: "Verify database access and scheduled job progress before using the displayed backlog."

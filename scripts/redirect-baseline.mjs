@@ -48,6 +48,13 @@ if (action === 'create') {
   const report = await api(`/api/links/${code}/stats?days=1`, null, await login());
   assert.equal(report.totalClicks, Number(method));
   console.log(`report totalClicks=${report.totalClicks}`);
+} else if (action === 'alert') {
+  const response = await fetch(base + '/api/v1/alerts', { signal: AbortSignal.timeout(5_000) });
+  assert.equal(response.status, 200);
+  const { alerts } = (await response.json()).data;
+  const found = alerts.find(alert => alert.labels.alertname === code && alert.state === 'firing');
+  if (!found) process.exit(1);
+  console.log(JSON.stringify(found));
 } else if (action === 'scrape') {
   const response = await fetch(base + '/actuator/prometheus', {
     headers: { authorization: `Bearer ${process.env.LINKFORGE_BOOTSTRAP_PASSWORD}` },

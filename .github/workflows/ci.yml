@@ -86,3 +86,22 @@ jobs:
         with:
           name: click-reconciliation
           path: target/reconcile/
+
+  dual-relay:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linkforge-release
+          path: target
+      - name: Verify dual relay recovery and backlog alerts
+        run: |
+          jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
+          bash scripts/redirect-baseline.sh "$jar" "$GITHUB_SHA" relay
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dual-relay
+          path: target/dual-relay/
