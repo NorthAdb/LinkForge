@@ -64,3 +64,25 @@ jobs:
         with:
           name: routing-console
           path: target/browser/
+
+  click-reconciliation:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linkforge-release
+          path: target
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify recovery and reconcile persisted clicks
+        run: |
+          jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
+          bash scripts/redirect-baseline.sh "$jar" "$GITHUB_SHA" reconcile
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: click-reconciliation
+          path: target/reconcile/
