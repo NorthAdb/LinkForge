@@ -24,8 +24,7 @@ import static org.mockito.Mockito.doAnswer;
 /**
  * A9 audit N3 + S2 (bloom-off leg) and B-wave1 B7: the filter disabled at startup
  * never loads at all — no counter, no rejections, unknown codes 404 through the
- * plain DB path, where the B7 negative cache then stops repeat DB reads for the
- * same absent code. This context also pins the V4 case-sensitivity contract
+ * primary database. The B7 negative marker is observable on confirmed repeat misses. This context also pins the V4 case-sensitivity contract
  * WITHOUT the Bloom gate (utf8mb4_0900_bin, NO PAD).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -75,7 +74,7 @@ class BloomDisabledAtStartupIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void absentNegativeCacheStopsRepeatedDbReadsForTheSamePhantomCode() throws Exception {
+    void negativeMarkerDoesNotSkipTheAuthoritativeRead() throws Exception {
         doAnswer(inv -> {
             rowReads.incrementAndGet();
             return inv.callRealMethod();
@@ -91,8 +90,7 @@ class BloomDisabledAtStartupIT extends AbstractIntegrationTest {
         for (int i = 0; i < 5; i++) {
             assertEquals(404, get("/r/" + phantom, null).getStatusCode().value());
         }
-        assertEquals(readsAfterFirst, rowReads.get(),
-                "absent entries must serve the repeat misses without another DB read");
+        assertEquals(readsAfterFirst + 5, rowReads.get(), "every request checks the current row");
         assertTrue(counter("linkforge.cache.absent.hit") > hit0, "absent hits must be observable");
     }
 

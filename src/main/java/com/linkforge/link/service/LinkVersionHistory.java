@@ -53,6 +53,10 @@ public class LinkVersionHistory {
                 .stream().findFirst().orElseThrow(() -> new BizException(404, "link version not found"));
     }
 
+    public Snapshot routingSnapshot(ShortLink link) {
+        return get(link, link.getLinkVersion());
+    }
+
     List<Snapshot> list(ShortLink link, Long beforeVersion) {
         String order = " ORDER BY link_version DESC LIMIT 20";
         if (beforeVersion == null) {

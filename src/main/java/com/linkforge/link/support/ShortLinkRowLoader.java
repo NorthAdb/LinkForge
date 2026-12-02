@@ -7,9 +7,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
- * The redirect hot path's code -> row read, extracted into its own bean (not a
- * MyBatis proxy) so it can sit behind the singleflight loader and be spied in
- * tests. Management APIs keep their own direct mapper reads.
+ * The current row for one redirect or unlock. Every request reads this
+ * independently, before sharing any immutable routing snapshot.
  */
 @Component
 @RequiredArgsConstructor

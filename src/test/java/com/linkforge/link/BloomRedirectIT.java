@@ -9,15 +9,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * A9: the redirect hot path's Bloom gate. A never-created code must 404 via the
- * Bloom rejection counter (no DB row could exist), while created codes — including
- * disabled ones, whose row still exists — resolve through the unchanged cache+DB
- * path. Toggle-off restores the exact A8 behaviour (404 via DB, no bloom counter).
- */
+/** Bloom and URL cache observations alongside a primary-database routing decision. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "linkforge.rate-limit.key-prefix=linkforge:rl:it-bloom:",
         "linkforge.rate-limit.register-max=1000",
@@ -44,8 +38,6 @@ class BloomRedirectIT extends AbstractIntegrationTest {
 
     @Test
     void dirtyRedisValueNeverBackfillsTheLocalCache() throws Exception {
-        // Bw2-N1: the L1 backfill sits after BOTH validations — a poisoned Redis value
-        // with a valid row must 410 and leave the L1 empty for that code.
         String token = registerForToken();
         String code = createLink(token, "https://example.com/l1-clean");
         assertEquals(302, get("/r/" + code, null).getStatusCode().value());
@@ -54,9 +46,10 @@ class BloomRedirectIT extends AbstractIntegrationTest {
         stringRedisTemplate.opsForValue().set("linkforge:code:" + code, dirty);
         urlLocalCache.invalidate(code); // force the next read onto the poisoned Redis value
 
-        assertEquals(410, get("/r/" + code, null).getStatusCode().value(),
-                "the dirty target must be rejected no matter where it came from");
-        assertNull(urlLocalCache.getIfPresent(code), "a value rejected by the renderable check must not enter L1");
+        var response = get("/r/" + code, null);
+        assertEquals(302, response.getStatusCode().value());
+        assertEquals("https://example.com/l1-clean", response.getHeaders().getLocation().toString());
+        assertEquals("https://example.com/l1-clean", urlLocalCache.getIfPresent(code));
     }
 
     @Test
@@ -79,7 +72,7 @@ class BloomRedirectIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void unknownCodeRejectedPreDbAndCreatedCodesStillRedirect() throws Exception {
+    void unknownCodeConfirmedAbsentAndCreatedCodesStillRedirect() throws Exception {
         String token = registerForToken();
 
         double before = rejectedCount();
@@ -127,7 +120,7 @@ class BloomRedirectIT extends AbstractIntegrationTest {
         double before = rejectedCount();
         assertEquals(404, get("/r/" + lower, null).getStatusCode().value(),
                 "lower-case variant must not resolve while only the exact case exists");
-        assertTrue(rejectedCount() > before, "case-variant miss must be bloom-rejected pre-DB");
+        assertTrue(rejectedCount() > before, "case-variant miss must be recorded as a Bloom negative");
 
         // the variant is a genuinely different code: creating it must succeed (no 409)
         assertEquals(lower, createCustomLink(token, lower, "https://example.com/case-lower"));
@@ -147,7 +140,7 @@ class BloomRedirectIT extends AbstractIntegrationTest {
         assertEquals(404, get("/r/" + unique("nosuch"), null).getStatusCode().value());
 
         assertEquals(put0, counter("linkforge.cache.absent.put"),
-                "bloom-negative codes must 404 pre-DB and never enter the negative cache");
+                "codes confirmed missing and Bloom-negative do not need a negative marker");
     }
 
     @Test
@@ -185,7 +178,7 @@ class BloomRedirectIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void deletedCodeWritesAbsentAndRepeatMissesSkipTheDb() throws Exception {
+    void deletedCodeWritesAbsentAndRepeatMissesCountHits() throws Exception {
         String token = registerForToken();
         String code = createLink(token, "https://example.com/absent-deleted");
         double put0 = counter("linkforge.cache.absent.put");
@@ -196,7 +189,7 @@ class BloomRedirectIT extends AbstractIntegrationTest {
         assertEquals(1.0, counter("linkforge.cache.absent.put") - put0,
                 "logical delete -> DB null -> negative cache entry");
         assertEquals(404, get("/r/" + code, null).getStatusCode().value());
-        assertTrue(counter("linkforge.cache.absent.hit") > hit0, "the repeat miss must be served by the absent entry");
+        assertTrue(counter("linkforge.cache.absent.hit") > hit0, "the confirmed repeat miss observes the absent entry");
     }
 
     @Test

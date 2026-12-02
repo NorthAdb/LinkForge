@@ -15,8 +15,8 @@ import java.util.function.Supplier;
 
 /**
  * A10: process-local singleflight — concurrent same-key calls share one in-flight
- * loader execution. Used by the redirect hot path so N simultaneous GETs of one
- * code cost ONE DB row read instead of N.
+ * loader execution. Redirects share an immutable snapshot for the exact version
+ * each request has just read from the primary database.
  *
  * Shape (deliberate):
  * - The leader executes the loader synchronously on its OWN request thread — no
@@ -30,9 +30,9 @@ import java.util.function.Supplier;
  *   last-value memory. Null results (bloom false-positives, deleted codes) are
  *   shared within the flight only. Negative caching lives elsewhere (B7's
  *   linkforge:absent:{code} in ShortLinkService) — this component caches nothing.
- * - {@code peek(key)} + two-arg {@code forget(key, snapshot)} let write paths
- *   (update/disable/delete) drop only the in-flight read they snapshotted before
- *   committing, never a flight that started after the commit (A10 audit N1).
+ * - {@code peek(key)} + two-arg {@code forget(key, snapshot)} remove one specific
+ *   flight. The redirect path separates versions by key, so writers need no
+ *   explicit eviction of in-flight reads.
  *
  * Failure semantics: a loader exception is handed to every follower already
  * waiting (same as if each had read and failed itself) and the entry is removed,
