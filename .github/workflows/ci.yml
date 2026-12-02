@@ -106,3 +106,51 @@ jobs:
         with:
           name: dual-relay
           path: target/dual-relay/
+
+  linux-redirect-comparison:
+    if: contains(github.event.head_commit.message, '[perf]')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/download-artifact@v4
+        with:
+          name: linkforge-release
+          path: target
+      - name: Compare old and current releases on the same Linux runner
+        env:
+          REQUESTS: '500'
+          WARMUP: '100'
+          CONCURRENCY: '10'
+          MEASURE_POOL: '1'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/linkforge-baseline" 03939fa
+          (cd "$RUNNER_TEMP/linkforge-baseline" && mvn -B -DskipTests package)
+          old_jar=$(find "$RUNNER_TEMP/linkforge-baseline/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
+          current_jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
+          mkdir -p target/linux-comparison
+          lscpu | tee target/linux-comparison/cpu.txt
+          for repetition in 1 2 3; do
+            run_old() {
+              bash scripts/redirect-baseline.sh "$old_jar" 03939fa dev | tee "target/linux-comparison/old-$repetition.log"
+            }
+            run_current() {
+              bash scripts/redirect-baseline.sh "$current_jar" "$GITHUB_SHA" dev | tee "target/linux-comparison/current-$repetition.log"
+            }
+            if (( repetition % 2 == 0 )); then run_current; run_old; else run_old; run_current; fi
+          done
+          SLOW_DB_TABLE=lf_short_link bash scripts/redirect-baseline.sh "$old_jar" 03939fa slow | tee target/linux-comparison/old-slow.log
+          SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh "$current_jar" "$GITHUB_SHA" slow | tee target/linux-comparison/current-slow.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-redirect-comparison
+          path: target/linux-comparison/

@@ -4,7 +4,7 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
-jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console|reconcile|relay]}
+jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console|reconcile|relay|slow]}
 commit=${2:?Record the source commit}
 profile=${3:-dev}
 mode=benchmark
@@ -13,6 +13,7 @@ case "$profile" in
   console) mode=console; profile=dev ;;
   reconcile) mode=reconcile; profile=dev ;;
   relay) mode=relay; profile=dev ;;
+  slow) mode=slow; profile=dev ;;
 esac
 [[ -f "$jar" && "$profile" =~ ^(dev|prod)$ ]]
 if command -v cygpath >/dev/null; then jar=$(cygpath -aw "$jar"); fi
@@ -56,6 +57,7 @@ sql() { docker exec -e MYSQL_PWD="$password" "$mysql" mysql -NBr -uroot linkforg
 driver() {
   docker run --rm -i --network "$stack" --cpus 1 --memory 256m \
     -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" -e BASE_URL="${DRIVER_BASE_URL:-http://app:8080}" \
+    -e BASE_URL_B="${DRIVER_BASE_URL_B:-}" -e MEASURE_POOL="${MEASURE_POOL:-0}" \
     "$node_image" node --input-type=module - "$@" < scripts/redirect-baseline.mjs
 }
 wait_for() {
@@ -123,6 +125,8 @@ read_digests() {
   sql "SELECT COUNT_STAR, DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest
        WHERE SCHEMA_NAME='linkforge' AND
        (DIGEST_TEXT LIKE 'SELECT%FROM \`lf_short_link\`%'
+        OR DIGEST_TEXT LIKE 'SELECT%FROM \`lf_link_version\`%'
+        OR DIGEST_TEXT LIKE 'SELECT%FROM \`lf_link_variant\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_click%\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_outbox\`%'
         OR DIGEST_TEXT LIKE 'INSERT INTO \`lf_consumed_event\`%') ORDER BY DIGEST_TEXT"
@@ -228,6 +232,12 @@ if [[ "$mode" == console ]]; then
   start_app true
   BROWSER_BASE_URL="http://$(docker port "$app" 8080/tcp)" \
     LINKFORGE_BOOTSTRAP_PASSWORD="$password" node scripts/route-console-browser.mjs
+  exit
+fi
+
+if [[ "$mode" == slow ]]; then
+  source scripts/slow-redirect-drill.sh
+  run_slow_redirect
   exit
 fi
 
