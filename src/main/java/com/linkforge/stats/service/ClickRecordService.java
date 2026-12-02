@@ -53,6 +53,7 @@ public class ClickRecordService {
         logRow.setReferer(referer);
         logRow.setClickedAt(now);
         logRow.setVariant(variant);
+        logRow.setLinkVersion(link.getLinkVersion());
         if (properties.getMq().isSyncClickEnabled()) {
             clickLogMapper.insert(logRow);
         }
@@ -64,7 +65,7 @@ public class ClickRecordService {
             Long userId = UserContext.get() == null ? null : UserContext.get().getUserId();
             ClickEvent event = new ClickEvent(
                     eventId, link.getTenantId(), link.getId(), link.getCode(),
-                    userId, ip, ua, referer, now, variant);
+                    userId, ip, ua, referer, now, variant, link.getLinkVersion());
             Outbox outbox = new Outbox();
             outbox.setEventId(eventId);
             outbox.setPayload(toJson(event));

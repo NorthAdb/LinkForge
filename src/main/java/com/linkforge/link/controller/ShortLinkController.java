@@ -5,6 +5,8 @@ import com.linkforge.common.result.PageResponse;
 import com.linkforge.link.dto.CreateShortLinkRequest;
 import com.linkforge.link.dto.CreateShortLinkResponse;
 import com.linkforge.link.dto.ImportResponse;
+import com.linkforge.link.dto.LinkPreviewRequest;
+import com.linkforge.link.dto.LinkPreviewResponse;
 import com.linkforge.link.dto.QrShareRequest;
 import com.linkforge.link.dto.QrShareResponse;
 import com.linkforge.link.dto.RollbackLinkRequest;
@@ -96,6 +98,12 @@ public class ShortLinkController {
     public ResponseEntity<ApiResponse<Map<String, Long>>> versionConflict(LinkVersionConflict conflict) {
         return ResponseEntity.status(409).body(new ApiResponse<>(conflict.getCode(), conflict.getMessage(),
                 Map.of("currentVersion", conflict.getCurrentVersion())));
+    }
+
+    @PostMapping("/{code}/preview")
+    public ApiResponse<LinkPreviewResponse> preview(@PathVariable String code,
+                                                    @Valid @RequestBody LinkPreviewRequest request) {
+        return ApiResponse.ok(shortLinkService.preview(code, request));
     }
 
     @GetMapping("/{code}/versions")

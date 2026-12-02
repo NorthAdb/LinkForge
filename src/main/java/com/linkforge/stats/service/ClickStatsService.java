@@ -17,6 +17,7 @@ import com.linkforge.stats.dto.DailyClicks;
 import com.linkforge.stats.dto.DailyUv;
 import com.linkforge.stats.dto.DimBreakdown;
 import com.linkforge.stats.dto.LinkStatsResponse;
+import com.linkforge.stats.dto.VersionClickReport;
 import com.linkforge.stats.entity.ClickLog;
 import com.linkforge.stats.entity.ConsumedEvent;
 import com.linkforge.stats.mapper.ClickDailyMapper;
@@ -34,6 +35,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -112,6 +115,7 @@ public class ClickStatsService {
                 detail.setReferer(event.getReferer());
                 detail.setClickedAt(event.getClickedAt() != null ? event.getClickedAt() : LocalDateTime.now());
                 detail.setVariant(event.getVariant());
+                detail.setLinkVersion(event.getLinkVersion());
                 // marker: this row is already counted under the UUID eventId, so the
                 // reconciler (which replays implicit log-{id} rows) must skip it
                 detail.setEventId(event.getEventId());
@@ -143,6 +147,17 @@ public class ClickStatsService {
         LocalDate today = LocalDate.now();
         LocalDate from = today.minusDays(days - 1L);
         return clickDimDailyMapper.selectBreakdown(linkId, dimType, from, today);
+    }
+
+    public VersionClickReport versionReport(long linkId, Long version, int days) {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDateTime asOf = LocalDateTime.now(zone).truncatedTo(ChronoUnit.SECONDS);
+        LocalDateTime from = asOf.toLocalDate().minusDays(days - 1L).atStartOfDay();
+        return snapshotTx.execute(status -> {
+            var buckets = clickLogMapper.selectByVersion(linkId, version, from, asOf);
+            long total = buckets.stream().mapToLong(VersionClickReport.Bucket::getClicks).sum();
+            return new VersionClickReport(from, asOf, zone.getId(), total, buckets);
+        });
     }
 
     /**

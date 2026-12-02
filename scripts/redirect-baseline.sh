@@ -4,11 +4,14 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
-jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke]}
+jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console]}
 commit=${2:?Record the source commit}
 profile=${3:-dev}
 mode=benchmark
-if [[ "$profile" == prod-smoke ]]; then mode=smoke; profile=prod; fi
+case "$profile" in
+  prod-smoke) mode=smoke; profile=prod ;;
+  console) mode=console; profile=dev ;;
+esac
 [[ -f "$jar" && "$profile" =~ ^(dev|prod)$ ]]
 if command -v cygpath >/dev/null; then jar=$(cygpath -aw "$jar"); fi
 stack="lf-redirect-$$"
@@ -71,11 +74,12 @@ docker image inspect --format '{{.RepoTags}} {{.Id}}' "$java_image" "$node_image
 docker run --rm "$java_image" java -version
 
 start_app() {
-  local jwt=()
+  local jwt=() ports=()
+  if [[ "$mode" == console ]]; then ports=(-p 127.0.0.1::8080); fi
   if [[ "${2:-}" != missing-jwt ]]; then
     jwt=(-e JWT_SECRET=linkforge-isolated-benchmark-signing-key-only)
   fi
-  docker create --name "$app" --network "$stack" --network-alias app --cpus 2 --memory 1g \
+  docker create "${ports[@]}" --name "$app" --network "$stack" --network-alias app --cpus 2 --memory 1g \
     -e SPRING_PROFILES_ACTIVE="$profile" -e TZ=Asia/Shanghai \
     -e 'SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/linkforge?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai' \
     -e SPRING_DATASOURCE_USERNAME=linkforge -e SPRING_DATASOURCE_PASSWORD="$password" \
@@ -187,6 +191,12 @@ prod_smoke() {
 }
 
 if [[ "$mode" == smoke ]]; then prod_smoke; exit; fi
+if [[ "$mode" == console ]]; then
+  start_app true
+  BROWSER_BASE_URL="http://$(docker port "$app" 8080/tcp)" \
+    LINKFORGE_BOOTSTRAP_PASSWORD="$password" node scripts/route-console-browser.mjs
+  exit
+fi
 
 read -r -a scenarios <<< "${SCENARIOS:-head default-get outbox-get}"
 for scenario in "${scenarios[@]}"; do

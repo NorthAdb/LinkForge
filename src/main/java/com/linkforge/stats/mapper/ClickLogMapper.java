@@ -2,6 +2,7 @@ package com.linkforge.stats.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.linkforge.stats.entity.ClickLog;
+import com.linkforge.stats.dto.VersionClickReport;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -10,6 +11,21 @@ import java.util.List;
 
 @Mapper
 public interface ClickLogMapper extends BaseMapper<ClickLog> {
+
+    @Select("""
+            <script>
+            SELECT link_version AS version, variant COLLATE utf8mb4_0900_bin AS variant, COUNT(*) AS clicks
+            FROM lf_click_log
+            WHERE link_id = #{linkId} AND clicked_at &gt;= #{from} AND clicked_at &lt;= #{asOf}
+            <if test="version != null">AND link_version = #{version}</if>
+            GROUP BY link_version, variant COLLATE utf8mb4_0900_bin
+            ORDER BY link_version DESC, variant ASC
+            </script>
+            """)
+    List<VersionClickReport.Bucket> selectByVersion(@Param("linkId") long linkId,
+                                                     @Param("version") Long version,
+                                                     @Param("from") java.time.LocalDateTime from,
+                                                     @Param("asOf") java.time.LocalDateTime asOf);
 
     @Select("SELECT l.* FROM lf_click_log l "
             + "LEFT JOIN lf_consumed_event c ON c.event_id = CONCAT('log-', l.id) "

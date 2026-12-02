@@ -91,6 +91,7 @@
   .cell-trunc { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cell-ua { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .v-row { display: grid; grid-template-columns: 140px 1fr 110px auto; gap: 8px; margin-top: 6px; align-items: center; }
+  .v-rule { grid-column: 1 / -1; }
   .v-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
   .overlay { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: flex-start; justify-content: center; padding: 30px 16px; overflow: auto; z-index: 50; }
   .dialog { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); width: 860px; max-width: 100%; }
@@ -359,7 +360,7 @@
           <h3>编辑</h3>
           <button class="ghost sm" id="editToggleBtn" onclick="toggleEdit()">展开编辑</button>
         </div>
-        <div id="dEditWrap" class="hidden">
+        <div id="dEditWrap" class="hidden" oninput="clearRulePreview()">
           <div class="grid2">
             <div>
               <label>目标 URL（必填）</label><input id="editUrl" placeholder="https://…">
@@ -385,7 +386,36 @@
             <button class="ghost sm" onclick="addVariantRow('edit')">+ 加一行</button>
             <span class="stats-line">key：1-32 位字母数字 _ -；weight：1-10000 整数；最多 10 行；清空全部行且原链有分流时提交空数组</span>
           </div>
-          <div class="action-row"><button onclick="saveEdit()">保存修改（PATCH）</button></div>
+          <div class="action-row">
+            <button onclick="saveEdit()">保存修改（PATCH）</button>
+            <button id="refreshEditVersion" class="ghost hidden" onclick="refreshDetail('已刷新版本，请核对后再保存')">刷新版本</button>
+          </div>
+          <h4>规则预览</h4>
+          <div class="grid2">
+            <label for="previewSource">规则来源
+              <select id="previewSource" onchange="togglePreviewVersion()">
+                <option value="draft">编辑草稿</option>
+                <option value="published">已发布版本</option>
+              </select>
+            </label>
+            <label for="previewVersion">版本号（留空使用当前版本）
+              <input id="previewVersion" type="number" min="1" step="1" disabled>
+            </label>
+            <label for="previewDevice">设备
+              <select id="previewDevice"><option>mobile</option><option>desktop</option><option>tablet</option><option>bot</option><option>unknown</option></select>
+            </label>
+            <label for="previewOs">操作系统
+              <select id="previewOs"><option>android</option><option>ios</option><option>windows</option><option>macos</option><option>linux</option><option>other</option><option>unknown</option></select>
+            </label>
+            <label for="previewLanguage">语言
+              <input id="previewLanguage" value="zh-CN" maxlength="64" placeholder="如 zh-CN">
+            </label>
+            <label for="previewAt">时刻（ISO 8601，含时区偏移）
+              <input id="previewAt" placeholder="2026-12-08T01:00:00+08:00">
+            </label>
+          </div>
+          <div class="action-row"><button class="ghost" onclick="previewRules()">预览规则</button></div>
+          <div id="previewResult" aria-live="polite"></div>
           <div class="msg" id="editMsg"></div>
         </div>
       </section>
@@ -474,7 +504,7 @@
 </div>
 
 <script>
-const state = { token: '', tenantRole: 'MEMBER', page: 1, days: 7, clicksSize: 10, detail: null, variantBadges: new Map(), idemSeq: 0, editRules: [], editOriginalVariants: [] };
+const state = { token: '', tenantRole: 'MEMBER', page: 1, days: 7, clicksSize: 10, detail: null, variantBadges: new Map(), idemSeq: 0, editOriginalVariants: [] };
 let qrObjectUrl = '';
 const $ = id => document.getElementById(id);
 const setMsg = (id, text, ok) => { const el = $(id); el.textContent = text || ''; el.className = 'msg ' + (ok ? 'ok' : 'err'); };
@@ -530,7 +560,7 @@ async function api(method, path, body) {
     const resp = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const text = await resp.text();
     let json = {}; try { json = JSON.parse(text); } catch (e) { return { status: resp.status, raw: text, headers: resp.headers }; }
-    if (!resp.ok) return { status: resp.status, error: json.message || text, code: json.code };
+    if (!resp.ok) return { status: resp.status, error: json.message || text, code: json.code, data: json.data };
     return { status: resp.status, data: json.data, raw: text };
   };
   let r = await send();
@@ -773,46 +803,34 @@ function validateAccessPasswordInput(v) {
 }
 // == PURE LOGIC END ==
 
-function variantRowHtml(r) {
+function variantRowHtml(r, edit = false) {
   return '<div class="v-row">'
     + '<input class="v-key" maxlength="32" placeholder="key，如 a" value="' + escAttr(r.key) + '">'
     + '<input class="v-url" placeholder="https:// 目标 URL" value="' + escAttr(r.url) + '">'
     + '<input class="v-weight" inputmode="numeric" placeholder="权重 1-10000" value="' + escAttr(r.weight) + '">'
     + '<button type="button" class="ghost sm" onclick="removeVariantRow(this)">删</button>'
+    + (edit ? '<input class="v-rule" aria-label="匹配规则 JSON" maxlength="1024" placeholder="匹配规则 JSON（可选）" value="'
+      + escAttr(r.matchRule || '') + '">' : '')
     + '</div>';
 }
 function addVariantRow(which) {
   const box = $(variantBoxes[which]);
   if (box.querySelectorAll('.v-row').length >= 10) return setMsg(which === 'create' ? 'createMsg' : 'editMsg', 'variants 最多 10 行', false);
-  box.insertAdjacentHTML('beforeend', variantRowHtml({ key: '', url: '', weight: '' }));
-  // M6: a user-added edit row has no routing rule; keep the parallel rules
-  // array index-aligned with the edit rows.
-  if (which === 'edit') state.editRules.push(null);
+  box.insertAdjacentHTML('beforeend', variantRowHtml({ key: '', url: '', weight: '' }, which === 'edit'));
+  if (which === 'edit') clearRulePreview();
 }
 function removeVariantRow(btn) {
   const row = btn.closest('.v-row');
-  const box = row.parentElement;
-  // M6: dropping an edit row drops its preserved matchRule with it.
-  if (box && box.id === variantBoxes.edit) {
-    const idx = Array.from(box.querySelectorAll('.v-row')).indexOf(row);
-    if (idx >= 0) state.editRules.splice(idx, 1);
-  }
+  if (row.parentElement.id === variantBoxes.edit) clearRulePreview();
   row.remove();
 }
-function readVariantInputs(which) {
-  return Array.from($(variantBoxes[which]).querySelectorAll('.v-row')).map(row => ({
+function collectVariants(which) {
+  const rows = Array.from($(variantBoxes[which]).querySelectorAll('.v-row')).map(row => ({
     key: row.querySelector('.v-key').value.trim(),
     url: row.querySelector('.v-url').value.trim(),
-    weight: row.querySelector('.v-weight').value.trim()
-  }));
-}
-function collectVariants(which, rules) {
-  // M6: when a parallel rules array is given (edit form), attach each raw
-  // row's preserved matchRule BEFORE blank rows are filtered out, so indexes
-  // cannot shift and hand a rule to the wrong variant.
-  const rows = readVariantInputs(which)
-    .map((r, i) => rules ? { key: r.key, url: r.url, weight: r.weight, matchRule: i < rules.length ? rules[i] : null } : r)
-    .filter(r => r.key || r.url || r.weight);
+    weight: row.querySelector('.v-weight').value.trim(),
+    matchRule: row.querySelector('.v-rule')?.value.trim() || null
+  })).filter(r => r.key || r.url || r.weight || r.matchRule);
   for (const r of rows) {
     if (!r.key || !r.url || !r.weight) return { error: 'key、URL、weight 三项都要填写（或整行留空忽略）' };
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(r.key)) return { error: 'variant key 不合法：' + r.key };
@@ -1007,11 +1025,13 @@ async function openDetail(code, anchor) {
   loadClicks(1);
   loadQrPreview();
 }
-function refreshDetail() {
+function refreshDetail(message = '已保存，以上为最新内容') {
   const st = state.detail;
   if (!st) return Promise.resolve();
+  const request = {};
+  st.detailRequest = request;
   return api('GET', '/api/links/' + st.code).then(r => {
-    if (state.detail !== st) return;
+    if (state.detail !== st || st.detailRequest !== request) return;
     if (r.error) return setMsg('editMsg', '刷新失败：' + r.error, false);
     const d = r.data || {};
     st.hadVariants = Array.isArray(d.variants) && d.variants.length > 0;
@@ -1019,7 +1039,7 @@ function refreshDetail() {
     renderDetailInfo(d);
     renderDetailVariants(d);
     prefillEditForm(d);
-    setMsg('editMsg', '已保存，以上为最新内容', true);
+    setMsg('editMsg', message, true);
     loadLinks();
   });
 }
@@ -1042,6 +1062,11 @@ function resetDetailUi() {
   $('editPw').value = ''; $('editClearPw').checked = false;
   for (const f of utmIds) $('edit' + f).value = '';
   $(variantBoxes.edit).innerHTML = '';
+  $('previewSource').value = 'draft';
+  $('previewVersion').value = '';
+  $('previewAt').value = new Date().toISOString();
+  togglePreviewVersion();
+  $('refreshEditVersion').classList.add('hidden');
   $('statsBody').innerHTML = '<div class="empty">加载中…</div>';
   setMsg('statsMsg', '');
   $('clicksBody').innerHTML = '<div class="empty">加载中…</div>';
@@ -1075,21 +1100,65 @@ function renderDetailVariants(d) {
   $('dVariants').innerHTML = '<table><thead><tr><th>key</th><th>URL</th><th>weight</th></tr></thead><tbody>' + rows + '</tbody></table>';
 }
 function prefillEditForm(d) {
-  state.detail.version = d.version;
-  $('editUrl').value = d.originalUrl || '';
-  $('editTitle').value = d.title || '';
-  $('editExpire').value = d.expireAt ? String(d.expireAt).slice(0, 16) : '';
+  Object.assign(state.detail, {
+    version: d.version, originalUrl: d.originalUrl, title: d.title || '',
+    expiry: d.expireAt ? String(d.expireAt).slice(0, 16) : ''
+  });
+  $('editUrl').value = state.detail.originalUrl || '';
+  $('editTitle').value = state.detail.title;
+  $('editExpire').value = state.detail.expiry;
   const variants = Array.isArray(d.variants) ? d.variants : [];
-  // M6: the form has no rule editor, so each variant's matchRule (a JSON
-  // string from the detail API) is preserved out-of-band — a snapshot for the
-  // unchanged-check plus a per-row parallel array that travels with edits.
-  state.editOriginalVariants = variants.map(v => ({
-    key: v.key, url: v.url, weight: v.weight,
-    matchRule: v.matchRule === undefined ? null : v.matchRule
-  }));
-  state.editRules = variants.map(v => (v.matchRule === undefined ? null : v.matchRule));
-  $(variantBoxes.edit).innerHTML = variants
-    .map(v => variantRowHtml({ key: v.key, url: v.url, weight: String(v.weight) })).join('');
+  state.editOriginalVariants = variants;
+  $(variantBoxes.edit).innerHTML = variants.map(v => variantRowHtml(v, true)).join('');
+  $('refreshEditVersion').classList.add('hidden');
+  clearRulePreview();
+}
+function clearRulePreview() {
+  if (state.detail) state.detail.previewRequest = null;
+  $('previewResult').textContent = '';
+}
+function togglePreviewVersion() {
+  $('previewVersion').disabled = $('previewSource').value !== 'published';
+  clearRulePreview();
+}
+async function previewRules() {
+  const st = state.detail;
+  if (!st) return;
+  const request = {};
+  st.previewRequest = request;
+  const body = {
+    device: $('previewDevice').value, os: $('previewOs').value,
+    language: $('previewLanguage').value.trim(), at: $('previewAt').value.trim()
+  };
+  const result = $('previewResult');
+  if (!/(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(body.at)) {
+    result.textContent = '请输入带时区偏移的时刻。';
+    return;
+  }
+  if ($('previewSource').value === 'draft') {
+    const variants = collectVariants('edit');
+    if (variants.error) { result.textContent = variants.error; return; }
+    body.draft = {
+      originalUrl: $('editUrl').value.trim(),
+      variants: variants.rows.map(v => ({ ...v, weight: Number(v.weight) }))
+    };
+  } else if ($('previewVersion').value) {
+    body.version = Number($('previewVersion').value);
+  }
+  result.textContent = '预览中…';
+  const response = await api('POST', '/api/links/' + st.code + '/preview', body);
+  if (state.detail !== st || st.previewRequest !== request) return;
+  if (response.error) { result.textContent = '预览失败：' + response.error; return; }
+  const data = response.data;
+  const source = data.version == null ? '草稿' : '版本 ' + data.version;
+  if (data.fallback === 'SINGLE_TARGET') {
+    result.textContent = source + ' · 单目标 ' + data.originalUrl;
+    return;
+  }
+  const caption = data.fallback === 'NO_MATCH_USE_ALL' ? ' · 条件均未命中，使用全部变体' : '';
+  const rows = data.candidates.map(v => '<li>' + esc(v.key) + ' · ' + esc(v.url) +
+    ' · 权重 ' + esc(v.weight) + ' · ' + esc((100 * v.probability).toFixed(2)) + '%</li>').join('');
+  result.innerHTML = '<div>' + esc(source + caption) + '</div><ul>' + rows + '</ul>';
 }
 function toggleEdit() {
   $('dEditWrap').classList.toggle('hidden');
@@ -1102,10 +1171,13 @@ async function saveEdit() {
   const clearPw = $('editClearPw').checked;
   if (pw && clearPw) return setMsg('editMsg', 'accessPassword 与清除密码互斥，只能提交其中一个', false);
   if (pw && (pw.length < 4 || pw.length > 64)) return setMsg('editMsg', 'accessPassword 须为 4-64 位', false);
-  const body = { originalUrl: $('editUrl').value.trim() };
-  if (!body.originalUrl) return setMsg('editMsg', '目标 URL 必填', false);
-  if ($('editTitle').value.trim()) body.title = $('editTitle').value.trim();
-  if ($('editExpire').value) body.expireAt = $('editExpire').value + ':00';
+  const originalUrl = $('editUrl').value.trim();
+  if (!originalUrl) return setMsg('editMsg', '目标 URL 必填', false);
+  const body = {};
+  if (originalUrl !== st.originalUrl) body.originalUrl = originalUrl;
+  const title = $('editTitle').value.trim();
+  if (title && title !== st.title) body.title = title;
+  if ($('editExpire').value && $('editExpire').value !== st.expiry) body.expireAt = $('editExpire').value + ':00';
   for (const f of utmIds) {
     const v = $('edit' + f).value.trim();
     if (!v) continue;
@@ -1114,7 +1186,7 @@ async function saveEdit() {
   }
   if (pw) body.accessPassword = pw;
   if (clearPw) body.clearAccessPassword = true;
-  const vc = collectVariants('edit', state.editRules);
+  const vc = collectVariants('edit');
   if (vc.error) return setMsg('editMsg', 'variants 校验失败：' + vc.error, false);
   // M6 无损保存：分流未变（纯改标题/URL 等）时整体 omit variants（后端「缺失
   // =不动」），绝不把没展示给用户的 matchRule 冲成 null；真有增删改才传整集，
@@ -1124,12 +1196,17 @@ async function saveEdit() {
     matchRule: r.matchRule === undefined ? null : r.matchRule
   }));
   const variantsField = computeVariantsField(state.editOriginalVariants, editedVariants);
-  if (variantsField !== undefined) {
-    body.variants = variantsField;
-    if (st.version != null) body.expectedVersion = st.version;
+  if (variantsField !== undefined) body.variants = variantsField;
+  if (Object.keys(body).length === 0) return setMsg('editMsg', '没有修改', false);
+  if (st.version != null && (body.originalUrl || body.variants || utmIds.some(key => key in body))) {
+    body.expectedVersion = st.version;
   }
   const r = await api('PATCH', '/api/links/' + st.code, body);
   if (state.detail !== st) return;
+  if (r.status === 409 && r.data?.currentVersion != null) {
+    $('refreshEditVersion').classList.remove('hidden');
+    return setMsg('editMsg', '短链已更新到版本 ' + r.data.currentVersion + '。刷新版本后核对再保存。', false);
+  }
   if (r.error) return setMsg('editMsg', '保存失败：' + r.error + (r.code === 429 ? '（触发限流，稍后再试）' : ''), false);
   state.variantBadges.set(st.code, variantsField === undefined ? state.editOriginalVariants.length : editedVariants.length);
   refreshDetail();
