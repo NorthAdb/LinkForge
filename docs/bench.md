@@ -31,6 +31,7 @@
 
 ```bash
 export REQUESTS=500 WARMUP=100 CONCURRENCY=10 MEASURE_POOL=1
+export RABBIT_IMAGE=rabbitmq:3.13.7-management-alpine@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281
 bash scripts/redirect-baseline.sh /abs/old.jar 03939fa dev
 bash scripts/redirect-baseline.sh /abs/current.jar "$(git rev-parse HEAD)" dev
 SLOW_DB_TABLE=lf_short_link bash scripts/redirect-baseline.sh /abs/old.jar 03939fa slow

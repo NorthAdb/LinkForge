@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
@@ -9,7 +11,7 @@ const dependencies = process.env.BROWSER_DEPENDENCIES;
 assert(baseURL && password && dependencies, 'browser fixture environment is incomplete');
 const { chromium } = createRequire(resolve(dependencies, 'package.json'))('playwright');
 const browser = await chromium.launch();
-const page = await browser.newPage({ baseURL });
+const page = await browser.newPage({ baseURL, viewport: { width: 1280, height: 900 } });
 page.setDefaultTimeout(15_000);
 const pageErrors = [];
 page.on('pageerror', error => {
@@ -18,7 +20,12 @@ page.on('pageerror', error => {
 });
 const code = 'springpreview';
 const detailPath = '/api/links/' + code;
-const defaultLocation = 'https://example.com/spring-default';
+const targetServer = createServer((request, response) => {
+  response.writeHead(request.url === '/spring-default' ? 200 : 404, { 'Content-Type': 'text/plain' });
+  response.end('fixture destination');
+}).listen(0, '127.0.0.1');
+await once(targetServer, 'listening');
+const defaultLocation = 'http://127.0.0.1:' + targetServer.address().port + '/spring-default';
 const previewPath = detailPath + '/preview';
 const early = '2026-12-08T01:00:00+08:00';
 const late = '2026-12-08T03:00:00+08:00';
@@ -26,6 +33,29 @@ const late = '2026-12-08T03:00:00+08:00';
 async function textContains(selector, fragment) {
   await page.waitForFunction(([target, text]) => document.querySelector(target)?.textContent.includes(text),
     [selector, fragment]);
+}
+
+async function signIn(consolePage) {
+  await consolePage.goto('/');
+  await consolePage.locator('#tenant').fill('demo');
+  await consolePage.locator('#user').fill('admin');
+  await consolePage.locator('#pass').fill(password);
+  const response = consolePage.waitForResponse(resp =>
+    new URL(resp.url()).pathname === '/api/auth/login' && resp.request().method() === 'POST');
+  await consolePage.getByRole('button', { name: '登录', exact: true }).click();
+  const login = await response;
+  assert.equal(login.status(), 200);
+  await consolePage.locator('#mainCard').waitFor();
+  return { Authorization: 'Bearer ' + (await login.json()).data.token };
+}
+
+async function verifyDownload(consolePage, button, suffix, path) {
+  const captured = consolePage.waitForEvent('download');
+  await button.click();
+  const download = await captured;
+  assert.equal(await download.failure(), null);
+  assert(download.suggestedFilename().endsWith(suffix));
+  await download.saveAs(path);
 }
 
 async function visit() {
@@ -43,12 +73,7 @@ async function preview(at) {
 }
 
 try {
-  await page.goto('/');
-  await page.locator('#tenant').fill('demo');
-  await page.locator('#user').fill('admin');
-  await page.locator('#pass').fill(password);
-  await page.getByRole('button', { name: '登录', exact: true }).click();
-  await page.locator('#mainCard').waitFor();
+  const headers = await signIn(page);
 
   await page.locator('#url').fill(defaultLocation);
   await page.locator('#customCode').fill(code);
@@ -123,12 +148,16 @@ try {
   const publishedVariant = publishedLocation.at(-1);
   console.log('PASS real PATCH and published preview v2');
 
-  const login = await page.request.post('/api/auth/login', {
-    data: { tenantName: 'demo', username: 'admin', password }
-  });
-  assert.equal(login.status(), 200);
-  const headers = { Authorization: 'Bearer ' + (await login.json()).data.token };
-  assert.equal((await page.request.post(detailPath + '/disable', { headers })).status(), 200);
+  const secondOperator = await browser.newPage({ baseURL });
+  try {
+    await signIn(secondOperator);
+    const disabled = secondOperator.waitForResponse(response => response.url().endsWith(detailPath + '/disable'));
+    await secondOperator.locator('#rows tr').filter({ hasText: code })
+      .getByRole('button', { name: '禁用', exact: true }).click();
+    assert.equal((await disabled).status(), 200);
+  } finally {
+    await secondOperator.close();
+  }
   await edit.locator('.v-weight').first().fill('2');
   await page.getByRole('button', { name: '保存修改（PATCH）', exact: true }).click();
   await textContains('#editMsg', '短链已更新到版本 3');
@@ -168,18 +197,91 @@ try {
     const response = await page.request.get(reportPath, { headers });
     assert.equal(response.status(), 200);
     const report = (await response.json()).data;
-    if (Number(report.totalClicks) >= 3) break;
-    assert(Date.now() < deadline, 'version report did not include all three visits: ' + JSON.stringify(report));
+    const breakdown = await page.request.get(detailPath + '/stats/breakdown?dim=device&days=30', { headers });
+    assert.equal(breakdown.status(), 200);
+    const buckets = (await breakdown.json()).data;
+    const aggregateClicks = buckets.reduce((sum, bucket) => sum + Number(bucket.clicks), 0);
+    if (Number(report.totalClicks) === 3 && aggregateClicks === 3) break;
+    assert(Date.now() < deadline, 'expected three persisted and aggregated clicks, got '
+      + report.totalClicks + ' and ' + aggregateClicks);
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   await page.locator('#daysSel').selectOption('30');
+  await page.getByRole('button', { name: '刷新统计和明细', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#clicksBody tbody')?.rows.length === 3);
   const rows = page.locator('#versionClickReport tbody tr');
   await rows.first().waitFor();
   const observedRows = await rows.evaluateAll(items => items.map(row => Array.from(row.cells, cell => cell.textContent)));
   assert.deepEqual(observedRows.sort(), expectedRows);
-  await page.locator('#versionClickReport').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: 'target/browser/route-version-report.png', fullPage: true });
+  await page.locator('#versionClickReport').evaluate(report => report.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: 'target/browser/route-version-report.png' });
   console.log('PASS console report v1, v2/' + publishedVariant + ' and v5 each contain one visit');
+  await page.waitForFunction(() => {
+    const image = document.querySelector('#qrImg');
+    return image.complete && image.naturalWidth > 0;
+  });
+  await verifyDownload(page, page.getByRole('button', { name: '下载 PNG', exact: true }),
+    '.png', 'target/browser/downloaded-qr.png');
+  await page.locator('#shareTtl').fill('120');
+  await page.getByRole('button', { name: '获取分享链', exact: true }).click();
+  const share = page.locator('#shareOnce .secret-text');
+  await share.waitFor();
+  const shareUrl = new URL(await share.innerText());
+  const shareResponse = await page.request.get(shareUrl.pathname + shareUrl.search, { maxRedirects: 0 });
+  assert.equal(shareResponse.status(), 200);
+  assert.match(shareResponse.headers()['content-type'], /^image\/png/);
+
+  await page.locator('#detailOverlay').getByRole('button', { name: '关闭', exact: true }).click();
+  await verifyDownload(page, page.getByRole('button', { name: '导出 CSV', exact: true }),
+    '.csv', 'target/browser/downloaded-links.csv');
+  assert((await readFile('target/browser/downloaded-links.csv', 'utf8')).includes(code));
+  await page.locator('#filterKeyword').fill(code);
+  await linkRow.getByRole('button', { name: '设密码', exact: true }).click();
+  await page.locator('#pwInput').fill('fixture-gate-123');
+  await page.locator('#pwOverlay').getByRole('button', { name: '提交', exact: true }).click();
+  await textContains('#listMsg', '已设置访问密码');
+
+  const visitor = await browser.newPage({ baseURL });
+  try {
+    const gate = await visitor.goto('/r/' + code);
+    assert.equal(gate.status(), 200);
+    const unlock = visitor.getByRole('button', { name: /解锁/ });
+    const gateInput = visitor.locator('input[name=password]');
+    await gateInput.fill('fixture-wrong');
+    const denied = visitor.waitForResponse(response =>
+      response.url().endsWith('/r/' + code + '/unlock') && response.request().method() === 'POST');
+    await unlock.click();
+    assert.equal((await denied).status(), 401);
+    await visitor.getByText('密码错误 / Wrong password', { exact: true }).waitFor();
+    await gateInput.fill('fixture-gate-123');
+    const allowed = visitor.waitForResponse(response =>
+      response.url().endsWith('/r/' + code + '/unlock') && response.request().method() === 'POST');
+    const redirected = visitor.waitForResponse(response => response.url().endsWith('/r/' + code)
+      && response.request().method() === 'GET' && response.status() === 302);
+    await unlock.click();
+    assert.equal((await allowed).status(), 200);
+    assert.equal((await redirected).headers().location, defaultLocation);
+    await visitor.waitForURL(defaultLocation);
+    await visitor.getByText('fixture destination', { exact: true }).waitFor();
+  } finally {
+    await visitor.close();
+  }
+  await linkRow.getByRole('button', { name: '清密码', exact: true }).click();
+  await page.getByRole('button', { name: '确认清除', exact: true }).click();
+  await textContains('#listMsg', '已清除访问密码');
+  assert.equal(await visit(), defaultLocation);
+  console.log('PASS browser downloads, share image and visitor password workflow');
+
+  page.once('dialog', dialog => dialog.accept());
+  const deleted = page.waitForResponse(response =>
+    response.url().endsWith(detailPath) && response.request().method() === 'DELETE');
+  await linkRow.getByRole('button', { name: '删除', exact: true }).click();
+  assert.equal((await deleted).status(), 200);
+  await linkRow.waitFor({ state: 'detached' });
+  assert.equal((await page.request.get('/r/' + code, { maxRedirects: 0 })).status(), 404);
+  await page.getByRole('button', { name: '退出', exact: true }).click();
+  await page.locator('#authCard').waitFor();
+  console.log('PASS delete and sign out');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   await mkdir('target/browser', { recursive: true });
@@ -187,4 +289,5 @@ try {
   throw error;
 } finally {
   await browser.close();
+  targetServer.close();
 }

@@ -1,10 +1,6 @@
-# LinkForge 简历条目（春招粘贴稿 · v3.0.0 冻结 · 2026-11-08）
+# LinkForge 春招简历素材
 
-> **对齐**：产品祖先 `3f545cc`。本文按冻结后的能力写。文档和版本号不是新功能。
->
-> **版本**：`pom.xml` 是 **3.0.0**。OpenAPI `info.version` 跟 build-info，不另写一套。tag `v2.0.0`（2026-10-25，211 例）是上一版。C1–C5 和 2026-11 的批次没有单独的 v2.1，全部收在 3.0.0。简历写 3.0.0。
->
-> **数字纪律**：测试只报 **508 = 226 UT + 280 IT + 2 tz**（surefire 226 + failsafe 280 + `webhook-tz-it` 独立 fork 2）。Flyway **V1–V15**。压测只引用 [`docs/bench.md`](bench.md) 的 **Windows 历史窗**（2026-10-24，`df904f8`，固定窗口限流时期），**不是 3.0.0 的成绩，也不是 Linux 性能；B10 仍未跑**，本文不发明新 QPS。不写未实测的词（令牌桶 / 漏桶 / 万级 QPS）。**不做 Geo**。每条 bullet 都能指到测试、`scripts/fault-drill.sh` 或指标。
+> 投递使用下面的春招短版。标为 v3.0.0 的素材库保留 2026-11-08 冻结版本与当时的数字。
 
 ## 2027 春招投递短版
 
@@ -13,6 +9,10 @@
 - 支持团队管理短链、按设备和时间筛选目标并加权跳转。符合统计条件的访问可在同一事务写入点击明细和 Outbox，消费端按事件 ID 去重并更新汇总。
 - 修复迟到编辑覆盖停用的竞态，按提交字段写入，对规则替换校验版本。用固定交错的 HTTP 回归验证停用后仍返回 404，过期规则编辑返回 409。发布历史与当前路由同事务提交，回滚生成新版本，访客请求读主库当前状态和同版本快照。[并发、回滚及双实例回归](source-learning/2027-spring-review/batch-2-evidence.md)
 - 编写独立点击对账脚本，按 eventId 核对明细、Outbox、去重和汇总。在隔离 Linux 环境恢复三条已持久化点击，重放后汇总不变，插入人工差额后报告定位到 A 桶。[独立对账实测](source-learning/2027-spring-review/batch-3-evidence.md#t10--已知事件集对账与恢复)
+
+- 实现规则草稿与已发布版本预览，点击从跳转实际生效版本进入明细、Outbox 与版本报表。Chromium 复核跨午夜规则、发布、冲突、回滚与版本归因。[浏览器与全量回归](source-learning/2027-spring-review/batch-3-evidence.md)
+
+- 在隔离环境复演双 Relay 的已确认未回写故障，两次 Broker 投递只聚合一次。完成 RabbitMQ 3.13.7 → 4.2.9 → 4.4.1 迁移与旧版冷恢复，按稳定事件 ID 核对升级、重试与恢复账本。[双 Relay 与观测](source-learning/2027-spring-review/batch-4-evidence.md) · [迁移与恢复](source-learning/2027-spring-review/batch-5-evidence.md)
 
 ## v3.0.0 冻结版素材库
 

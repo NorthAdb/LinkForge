@@ -131,6 +131,7 @@ jobs:
           WARMUP: '100'
           CONCURRENCY: '10'
           MEASURE_POOL: '1'
+          RABBIT_IMAGE: rabbitmq:3.13.7-management-alpine@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281
         run: |
           git worktree add --detach "$RUNNER_TEMP/linkforge-baseline" 03939fa
           (cd "$RUNNER_TEMP/linkforge-baseline" && mvn -B -DskipTests package)
@@ -154,3 +155,23 @@ jobs:
         with:
           name: linux-redirect-comparison
           path: target/linux-comparison/
+
+  rabbit-migration:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linkforge-release
+          path: target
+      - name: Verify supported broker migration and independent cold restore
+        run: |
+          jar=$(find "$PWD/target" -maxdepth 1 -name 'linkforge-*.jar' -print)
+          bash scripts/redirect-baseline.sh "$jar" "$GITHUB_SHA" rabbit-migration
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rabbit-migration
+          path: target/rabbit-migration/

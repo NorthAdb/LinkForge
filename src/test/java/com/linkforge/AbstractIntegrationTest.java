@@ -47,7 +47,7 @@ public abstract class AbstractIntegrationTest {
             .withExposedPorts(6379);
 
     protected static final RabbitMQContainer RABBIT = new RabbitMQContainer(
-            DockerImageName.parse("rabbitmq:3.13-management-alpine"))
+            DockerImageName.parse("rabbitmq@sha256:e5912b7339fb6562df504f7c3f82da41848890eb587f349980a3576a57c79f44"))
             .withAdminUser("linkforge")
             .withAdminPassword("linkforge_pass");
 

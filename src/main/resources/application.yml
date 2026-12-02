@@ -122,8 +122,8 @@ linkforge:
   # invalidate broadcast in wave C. false = no subscriptions, no publishes.
   cache-bus-enabled: ${LINKFORGE_CACHE_BUS_ENABLED:true}
   singleflight:
-    # A10: merge concurrent same-code hot-path row reads into one in-flight DB read;
-    # followers past wait-timeout do their own read (fail-open).
+    # Merge in-flight routing snapshot queries for the same short code and version.
+    # Each redirect checks the current row independently. Timed-out followers query the same snapshot.
     enabled: ${LINKFORGE_SINGLEFLIGHT_ENABLED:true}
     wait-timeout-ms: ${LINKFORGE_SINGLEFLIGHT_WAIT_TIMEOUT_MS:500}
   l1:

@@ -55,7 +55,9 @@ public class RabbitClickEventPublisher implements ClickEventPublisher {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("confirm wait interrupted for " + event.getEventId(), ex);
-        } catch (ExecutionException | TimeoutException ex) {
+        } catch (TimeoutException ex) {
+            throw new IllegalStateException("publisher confirm timed out for event " + event.getEventId(), ex);
+        } catch (ExecutionException ex) {
             throw new IllegalStateException("publisher confirm failed for " + event.getEventId(), ex);
         }
         log.debug("published click event code={} (confirmed)", event.getCode());

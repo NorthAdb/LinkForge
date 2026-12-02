@@ -1,22 +1,17 @@
 # LinkForge
 
-![CI](https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml/badge.svg)
-![release](https://img.shields.io/badge/release-v3.0.0-blue)
+![发行包](https://img.shields.io/badge/artifact-3.0.0-blue)
 ![Java](https://img.shields.io/badge/Java-17-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.3.5-6DB33F)
-![MySQL·Redis·RabbitMQ](https://img.shields.io/badge/MySQL%20%C2%B7%20Redis%20%C2%B7%20RabbitMQ-8%20%C2%B7%207%20%C2%B7%203.13-informational)
-![tests](https://img.shields.io/badge/tests-508%20%28226%2B280%2B2%29-brightgreen)
+![MySQL · Redis · RabbitMQ](https://img.shields.io/badge/MySQL%20%C2%B7%20Redis%20%C2%B7%20RabbitMQ-8%20%C2%B7%207%20%C2%B7%204.4-informational)
+[![main CI](https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml?query=branch%3Amain)
 
-多租户短链与点击分析。**v3.0.0 功能冻结**（2026-11-08，运营者萧北确认）：产品代码停在审计祖先 `3f545cc`，独立复审 Gate M1–M8 为 **PASS_WITH_NITS**，`mvn -B verify` **508/508**。后续开发范围已记录在[4–6 周春招任务书](docs/source-learning/2027-spring-review/development-plan.md)。
-
-v2.0.0 把短链、302、缓存、Outbox、滑窗限流、API Key 和 Webhook 做完。3.0.0 在这之上收成现在这套：access 1 小时加 refresh 轮换；邀请加入与 ADMIN/MEMBER；variant 的 `matchRule` 先收窄再抽签；A/B 报告在条件路由或窗口内改过配置时返回 `NOT_APPLICABLE`；管理员重置会强制改密，并撤销该成员全部 API Key；聚合冲刷用单调 `flush_seq`；创建幂等指纹含访问密码的 HMAC（v2）；控制台有强制改密页和邀请接受。Flyway 停在 **V1–V15**。Spring Boot 父版本仍是 **3.3.5**，OpenAPI `info.version` 跟 pom 的 build-info 走，不另写一套版本号。
+LinkForge 是多租户短链投放与点击分析服务。控制台支持规则预览、带版本的发布与回滚，访客按当前生效版本跳转，点击可按版本和变体查询。应用使用 Spring Boot 3.3.5、Java 17 和 Flyway V1–V20。发行包与 OpenAPI 版本来自 pom 的 build-info。旧 `v3.0.0` 冻结记录保留在版本历史。[开发任务与验收证据](docs/source-learning/2027-spring-review/development-plan.md)
 
 面向 2027 春招实习简历项目：用真实路径练 **MySQL / Redis / RabbitMQ / JWT**，业务壳是短链创建与 302 跳转。
 本仓库为**自研骨架**，不是对任何开源短链项目的换皮。每个模块都写明「诚实边界」——能做到什么、明确不做什么。
 
-> 压测声明：README 与 `docs/bench.md` 中的性能数字是 **Windows 历史实测**（2026-10-24，固定窗口限流时期，早于 3.0.0），**不是本版成绩，也不是 Linux 性能**。B10 Linux bench **仍未跑**。3.0.0 不补任何新 QPS。
->
-> 复审接受的披露：控制台没有真实浏览器手点（证据是 Node 合同测试和 HTTP 集成）；CSV 导入的进程崩溃恢复不宣称恰好一次；`DimBreakdownIT` 历史上偶发不稳。这三件不改变 Gate 通过。
+> [Linux 同机性能对照](docs/bench.md#2027-春招--同机跳转对照)列出提交、资源、并发、正确率及三次样本的离散程度。历史 Windows 数字保留在同一报告。
 
 ## 目录
 
@@ -39,15 +34,16 @@ v2.0.0 把短链、302、缓存、Outbox、滑窗限流、API Key 和 Webhook �
 | 短链 | CRUD、自定义短码（区分大小写）、过期/禁用、创建幂等（请求指纹防误用、重放不烧限流）、并发不撞码、CSV 导出、QR 物料 + 短时分享链、UTM 写时合并、**标签 + 关键词检索** | [短链管理](#短链管理)、[物料与投放](#物料与投放c1qr--utm) |
 | 短链 | A/B 权重分流：一码多目标（≤10）。`matchRule`（设备/语言/时间窗）先收窄再抽签；拟合诊断在条件路由或窗口内改过配置时返回 `NOT_APPLICABLE`，不给失真结论 | [A/B 权重分流与批量导入](#ab-权重分流与批量导入c3) |
 | 短链 | 批量 CSV 导入：POST /api/links/import 同步 multipart ≤100 行，部分失败返回文件行号+原因，专用 import 限流 | [A/B 权重分流与批量导入](#ab-权重分流与批量导入c3) |
-| 跳转 | 302 + HEAD 探测；五层读取防护（限流→Bloom→空值缓存→L1/L2→singleflight） | [跳转读取路径](#跳转读取路径五层防护) |
+| 规则 | 草稿预览、版本发布与回滚、点击版本归因 | [规则与版本 API](#规则发布预览与归因-api) |
+| 跳转 | 302 + HEAD 探测；限流、主库状态读取、同版本规则快照与目标门禁 | [跳转读取路径](#跳转读取与版本一致性) |
 | 限流 | Redis 滑动窗口日志（精确计数、Redis TIME 时钟、Retry-After）+ 日固定配额 | [限流体系](#限流体系b6滑动窗口) |
 | 统计 | 同事务 Outbox + Relay 投递 + 幂等消费 + 断链自动追平；精确 UV；设备/来源维度；**原始点击 CSV 导出（10 万行上限）** | [点击统计管道](#点击统计管道a7-transactional-outbox)、[维度分析](#维度分析a8-预聚合) |
 | 安全 | BCrypt 密码短链（签名 cookie、先限流后校验）、本地域名名单门禁（BLOCK/WARN，可选 URLhaus 恶意域名 feed 同步，默认关）、非人点击不计 | [密码短链](#密码短链b3)、[域名门禁](#目标域名名单门禁b9)、[非人点击](#非人点击b2预取与预览-bot-照常-302-但不计) |
 | 开放 | API Key（哈希存储、USER/TENANT 双 scope）；点击 Webhook（HMAC、AES-256-GCM、SSRF 钉死）。聚合冲刷在单事务里分配单调 `flush_seq`，不因 eventId 撞车丢增量 | [开放能力](#开放能力b4-api-key--b5-webhook) |
 | 可观测 | 令牌守卫的 `/actuator/prometheus`、Grafana 自动 provision 看板、积压 gauge | [可观测](#可观测b1-prometheus--grafana) |
-| 工程 | Flyway V1–V16；GitHub Actions 验证 Maven、Node 控制台契约与纯 prod 发行包 | [测试与质量](#-测试与质量) |
+| 工程 | Flyway V1–V20；CI 验证 Maven、Node 契约、Chromium 与纯 prod 发行包 | [测试与质量](#-测试与质量) |
 
-**冻结后不做**（详见[待办](docs/backlog.md)，只登记、不排期）：成员管理控制台、feed 条数/字节上限、创建幂等的 owner CAS 租约、API Key retention、短码防枚举、实时点击流、Geo。**明确砍掉**：独立前端 SPA（维持单文件控制台）、重定向逐跳校验、熔断框架。AI / PostgreSQL / Supabase / 向量库、Spring Cloud / Seata / 多机房、云公网部署仍不在本仓库。B10 已纳入本期基线与复测。
+**冻结后不做**（详见[待办](docs/backlog.md)，只登记、不排期）：成员管理控制台、feed 条数/字节上限、创建幂等的 owner CAS 租约、API Key retention、短码防枚举、实时点击流、Geo。**明确砍掉**：独立前端 SPA（维持单文件控制台）、重定向逐跳校验、熔断框架。AI / PostgreSQL / Supabase / 向量库、Spring Cloud / Seata / 多机房、云公网部署仍不在本仓库。B10 的复测见性能报告。
 
 ## 🚀 快速上手
 
@@ -57,9 +53,11 @@ v2.0.0 把短链、302、缓存、Outbox、滑窗限流、API Key 和 Webhook �
 |------|------|------|
 | JDK | 17 | 运行需 17+（本机 21 可跑 17 字节码） |
 | Maven | 3.9+ | 没有本地 Maven 时用下方 Docker 构建路径 |
-| Docker Desktop | 任意近期版 | MySQL 8 / Redis 7 / RabbitMQ 3.13 全部容器化 |
+| Docker Desktop | 任意近期版 | MySQL 8 / Redis 7 / RabbitMQ 4.4.1 全部容器化 |
 
 ### 五步跑通
+
+有旧 RabbitMQ 卷时，先按迁移记录保留节点名和备份，经过 4.2.9 再启新版。全新卷直接使用 Compose 默认的 4.4.1 镜像。[升级与恢复](docs/source-learning/2027-spring-review/batch-5-evidence.md#t14--rabbitmq-升级和冷恢复)
 
 做完这五步，本机有三个依赖容器，一个占着 8080 的 Java 进程，并且你亲手建出一条短链、看到它 302 跳走。Java 进程在宿主机上跑，不在 Compose 的服务列表里。
 
@@ -280,7 +278,7 @@ PowerShell 里通常没有 `bash`。Git 默认只把 `Git\cmd` 放进 PATH。打
 
 ### 2027 春招 · 投放演示
 
-在同一条短链上预览候选、发布、处理并发停用、恢复并回滚，然后在统计页核对每个实际生效版本的点击。另一个命令独立复核同一批已知事件的消息恢复、去重和分桶。[Linux 复跑命令与证据](docs/source-learning/2027-spring-review/batch-3-evidence.md) · [三分钟讲稿](docs/demo-talk.md#2027-春招短讲--3-分钟讲清一个案例)
+在同一条短链上预览候选、发布、处理并发停用、恢复并回滚，然后在统计页核对每个实际生效版本的点击。另一个命令独立复核同一批已知事件的消息恢复、去重和分桶。[干净 Linux 与前端复跑](docs/source-learning/2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查) · [三分钟讲稿](docs/demo-talk.md#2027-春招短讲--3-分钟讲清一个案例)
 
 ### 面试 Demo 五步（可照读）
 
@@ -288,7 +286,7 @@ PowerShell 里通常没有 `bash`。Git 默认只把 `Git\cmd` 放进 PATH。打
 
 前置同上：compose 三件套 healthy、应用已起、`$TOKEN` 是登录拿到的 JWT。每步 30 秒量级，讲完一步再走下一步。
 
-1. **建链 + 跳转 302**。`POST /api/links` 建 `https://example.com`，用响应里的 `data.code` 请求 `GET /r/{code}`，指给面试官看 `302` 与 `Location`。口播：五层读路径（限流→Bloom→空值缓存→L1/L2→行读）；坚持每请求读 DB 行，禁用/过期永不被旧缓存遮蔽。
+1. **建链 + 跳转 302**。`POST /api/links` 建 `https://example.com`，用响应里的 `data.code` 请求 `GET /r/{code}`，指给面试官看 `302` 与 `Location`。口播：限流后读主库当前状态，选择同版本规则。缓存只作提示。
 2. **A/B 权重分流**。建链请求体带 `variants`（如 `a`/`b` 两条，weight 1 和 3），连刷几次 `GET /r/{code}`，`Location` 在两个目标间按权重变化；再 `GET /api/links/{code}/stats/breakdown?dim=variant` 看两桶计数。口播：门禁/密码/UTM 全留在链层，抽签发生在全部门禁通过后；点击按所抽 key 进 `dim=variant` 分桶。
 3. **CSV 导入部分成功**。造 3 行 CSV（两行合法 URL + 一行坏 URL），`curl -H "Authorization: Bearer $TOKEN" -F file=@links.csv http://localhost:8080/api/links/import`，响应里 `successCount=2`、`failures` 带 `row`（文件行号）与 `reason`。口播：逐行走与单链创建同一路径，结构性拒绝先于任何写入，专用 import 限流不占创建配额。
 4. **故障演练**（或口播）。`bash scripts/fault-drill.sh`：redis 段停服下跳转仍 302、恢复自愈；webhook 段重试期主链路照常 302；mysql-ro 段只读库下 GET 仍 302——点击记账 fail-open。逐行 `PASS …`，终行 `FAULT DRILL OK`。口播口径一句话：主链路 302 不依赖 Redis / 点击写 / Webhook 任一侧写成功。
@@ -300,47 +298,44 @@ PowerShell 里通常没有 `bash`。Git 默认只把 `Git\cmd` 放进 PATH。打
 flowchart LR
     C[Client / 控制台]
     subgraph APP[Spring Boot 3 · JWT / API Key]
-        API[管理 API /api/links /api/auth /api/keys /api/webhooks]
-        R[跳转 /r/code —— 限流·Bloom·缓存·门禁·singleflight]
-        ST[stats / clicks / breakdown / CSV]
+        API[管理 API · 版本发布 · 回滚 · 只读预览]
+        R[跳转 /r/code · 主库状态和版本 · 两级目标门禁]
+        ST[统计 · 版本归因 · 点击明细 · CSV]
         PROM[/actuator/prometheus 令牌守卫/]
     end
     RD[(Redis\nL2 URL 缓存 · 空值缓存\n滑动窗口限流 · 幂等键)]
-    MY[(MySQL\nlf_short_link / lf_click_log\nlf_outbox / lf_webhook_delivery\nlf_click_daily / dim_daily)]
-    MQ{{RabbitMQ\nclick.exchange}}
+    MY[(MySQL\nlf_short_link / lf_link_version / lf_click_log\nlf_outbox / lf_webhook_delivery\nlf_click_daily / dim_daily)]
+    MQ{{RabbitMQ 4.4.1\nclick.exchange}}
+    RELAY[Outbox Relay\n确认且无退回后回写]
     CONS[Consumer\neventId 幂等]
     AGG[(按天聚合)]
     REC[Reconciler\n仅 sync 开时安全网]
     WH[Webhook Relay\nHMAC 签名投递]
-    P[Prometheus] --> PROM
+    P[Prometheus 和积压告警] --> PROM
     G[Grafana 看板] --> P
 
     C --> API --> MY
     API --> RD
     C --> R
     R -->|限流 EVALSHA · 缓存 GET| RD
-    R -->|行读 singleflight| MY
-    R -->|同事务 明细+outbox| MY
-    MY -->|Relay 轮询| MQ --> CONS --> AGG
-    CONS --> WH
+    R -->|每请求读取状态与版本| MY
+    R -->|按版本合并快照查询| MY
+    R -->|同事务写入明细与 Outbox，携带实际版本| MY
+    MY -->|读取待投递| RELAY --> MQ --> CONS --> AGG
+    RELAY -->|ACK 且无退回才标 SENT| MY
+    CONS -->|同事务去重与登记投递| MY
+    MY -->|读取待送 Webhook| WH
     MY --> REC --> AGG
     C --> ST --> MY
 ```
 
-**跳转判定总顺序**（`GET /r/{code}`，HEAD 共用；每步的失败语义互不吞并）：
+**访客跳转顺序**
 
-1. **限流**：按 IP 滑动窗口日志，超限 429 + `Retry-After`
-2. **Bloom**：从未存在的码直接 404，不碰缓存与 MySQL
-3. **空值缓存**：`linkforge:absent:{code}` 命中 → 404
-4. **L1（Caffeine）→ L2（Redis）**：命中只省 URL 字段读取
-5. **行读**：每请求读 `lf_short_link` 行（同码并发经 singleflight 合并为一次在途读）；行不存在 → 写空值缓存 + 404
-6. **状态/过期判定**：本请求时钟，禁用→404、过期→410（这两种不进空值缓存）
-7. **URL 可渲染校验**：脏行一律 410，与缓存命中与否无关
-8. **B9 BLOCK** → 403 拦截页（无 Location）
-9. **B3 密码门**：无有效凭证 → 200 解锁页（HEAD 401），不计点击
-10. **B9 WARN** → 200 警示中间页，`?lf_continue=1` 只跳过 WARN 门
-11. **B2 分类**：预取/预览 bot 照常 302 但全链路不计
-12. **302 + 记点击**：有 variants 时先按 `matchRule` 收窄候选，再按权重抽签，`Location` 以抽签为准（无一命中则回退全体，见[A/B 权重分流与批量导入](#ab-权重分流与批量导入c3)）；同事务写明细（含所抽 variant）+ outbox → 消费端幂等聚合；记账写库失败 fail-open（meter `linkforge.click.record.failopen`）——302 不变，`linkforge.redirects` 照常 +1
+1. 按 IP 滑动窗口限流。超限返回 429 和 `Retry-After`。
+2. 从 MySQL 主库读取 `lf_short_link`。记录缺失或停用返回 404，过期返回 410。Bloom 和空值缓存的 miss 由主库确认。
+3. 根据主记录的目标校验可渲染性、目标门禁和访问密码。未解锁的 GET 返回 200 解锁页，HEAD 返回 401。
+4. 读取主记录版本对应的 `lf_link_version` 快照。同进程对相同短码、相同版本合并查询。按设备、系统、语言、时间筛候选，再按权重抽签。全未命中时从全部候选抽签。最终目标也经过当前门禁。
+5. HEAD、预取与具名预览 bot 不记点击。其余符合条件的 GET 回 302，默认在同一事务写入点击明细和 Outbox。两处均记录实际版本和所选变体。记账失败仍返回已确定的 302，并递增 `linkforge.click.record.failopen`。
 
 管理 API 的越权访问统一 404（不泄露他人短码存在性）；未携带/无效凭证 401；注册租户名冲突、短码占用 409。
 
@@ -393,7 +388,21 @@ flowchart LR
 
 **标签与检索（批次 3a）**：`tags` 是链接上的规范化标签集（小写、去重、单标签 `[a-z0-9_-]{1,32}`、最多 10 个），存单列逗号串（本量级不建关联表），更新三态与 variants 同款（不传=不动、空数组=清空）；列表/导出用 `tag` 整词筛选（子串不误命中）、`keyword` 子串检索，二者可组合。
 
-**缓存一致性**：更新/禁用走**写穿 + 1 秒延迟双删**（清并发读旧库行回填的脏值），最终一致窗口约 1 秒、上限为 TTL（默认 3600 秒）。过期链路不依赖缓存（每次跳转都校验 DB 行）。缓存键 `linkforge:code:{code}`；幂等键 Redis 两段式（pending→`v3:<指纹v2>:<code>`）保留 24h，重放先于限流判定、指纹不一致 409（批次 3b）；**指纹含访问密码的 HMAC**（服务端 pepper，`LINKFORGE_IDEMPOTENCY_PEPPER`）——同 key 换密码不再静默重放旧链，存量无密码指纹遇带密码请求一律 409 fail-closed。**创建幂等的并发口径**：settle 之后的重放去重只覆盖**顺序重放**。同 key 的并发首创没有 owner 租约——`pending` 是 5 秒的尽力而为标记（无 owner 校验，Redis 故障即 fail-open）。两个并发请求仍可能都执行，最后由短码唯一索引兜底。带 owner 的 CAS 租约只登记在 backlog，3.0.0 不宣称「同 key 只执行一次」。CSV 导入是另一条合同：同 key 同文件的并发由 owner lease 互斥（同文件 `IN_PROGRESS`、异文件 `REUSED`）；进程在导入中途崩溃靠 TTL 过期后重跑，不宣称崩溃恰好一次。
+**缓存提示**：每个访客请求读取主库当前状态和版本；写穿、失效广播与延迟清理只维护缓存里的目标提示。缓存键 `linkforge:code:{code}`；幂等键 Redis 两段式（pending→`v3:<指纹v2>:<code>`）保留 24h，重放先于限流判定、指纹不一致 409（批次 3b）；**指纹含访问密码的 HMAC**（服务端 pepper，`LINKFORGE_IDEMPOTENCY_PEPPER`）——同 key 换密码不再静默重放旧链，存量无密码指纹遇带密码请求一律 409 fail-closed。**创建幂等的并发口径**：settle 之后的重放去重只覆盖**顺序重放**。同 key 的并发首创没有 owner 租约——`pending` 是 5 秒的尽力而为标记（无 owner 校验，Redis 故障即 fail-open）。两个并发请求仍可能都执行，最后由短码唯一索引兜底。带 owner 的 CAS 租约只登记在 backlog，3.0.0 不宣称「同 key 只执行一次」。CSV 导入是另一条合同：同 key 同文件的并发由 owner lease 互斥（同文件 `IN_PROGRESS`、异文件 `REUSED`）；进程在导入中途崩溃靠 TTL 过期后重跑，不宣称崩溃恰好一次。
+
+### 规则发布、预览与归因 API
+
+以下接口在既有鉴权和租户范围内操作。详情和成功的 PATCH 返回 `data.version`，创建、编辑、启停、回滚推进版本。历史快照与当前规则同事务保存。
+
+| 操作 | 请求与结果 |
+| --- | --- |
+| 部分编辑 | `PATCH /api/links/{code}`。写入请求提供的字段。规则替换建议带已读的正整数 `expectedVersion`。版本过期返回 HTTP 409 和 `data.currentVersion`。兼容旧请求体。 |
+| 预览 | `POST /api/links/{code}/preview` 接收 `device`、`os`、`language`、带偏移量的 ISO 8601 `at`，以及可选的 `draft` 或 `version`。两者省略时读取当前版。预览返回候选、权重、概率与适用的回退原因。 |
+| 查历史 | `GET /api/links/{code}/versions?beforeVersion=3` 每页最多 20 条。 `GET /api/links/{code}/versions/{version}` 读取单个快照。 |
+| 回滚 | `POST /api/links/{code}/versions/{version}/rollback` 必须提交 `expectedVersion`。回滚创建一个新版本，保留当前状态、密码与到期时间。恢复投放走显式启用。 |
+| 按版本查询点击 | `GET /api/links/{code}/stats/versions?days=7`，可选 `version`。返回 `from`、`asOf`、`timezone`、`totalClicks` 和 `buckets`。旧格式的未知版本保留空值，单目标的变体为空值。仅 Outbox 模式在消费回填后可查。 |
+
+控制台中从短链详情进入编辑和历史版本。发布后到统计的「按版本归因」对照实际访问的版本。预览与线上共用候选筛选，访客访问策略由跳转时执行。[浏览器走查与复跑命令](docs/source-learning/2027-spring-review/batch-3-evidence.md)
 
 ### 限流体系（B6：滑动窗口）
 
@@ -417,33 +426,21 @@ flowchart LR
 - 客户端 IP 默认取 socket 地址、**不信任** `X-Forwarded-For`（可伪造绕限流）；仅可信反代后设 `LINKFORGE_TRUST_XFF=true`。同一客户端经 IPv4/IPv6 各占一个计数桶（`127.0.0.1` 与 `::1` 并存属预期）
 - 滑窗键在 `linkforge:rl:sw:` 命名空间，与旧固定窗口 STRING 键不同名，升级残留自然过期互不干扰；每 key 内存上界＝窗口内最大放行数
 
-### 跳转读取路径：五层防护
+### 跳转读取与版本一致性
 
-**先说实话**：为了强一致，跳转**每个请求都要读一次 DB 行**判禁用/过期——Redis 只省 URL 字段，不替 DB 挡流量。以下五层省的是：不存在码的 DB miss、热点码的 Redis 往返、同码并发的重复行读，以及雪崩形态。
-
-**多实例（C2 后的对齐与仍存缺口）**：进程内结构保留 Guava Bloom / Caffeine L1（**没有** RedisBloom/Redis Stack，**没有**分布式 L1），跨实例对齐走 **Redis pub/sub 广播**（`CacheBus`，`LINKFORGE_CACHE_BUS_ENABLED` 可整体关闭）：
-
-- **Bloom put 广播**（`linkforge:bloom:put`，payload `<code>|<origin>`）：创建成功本地 put 后广播，各实例订阅后本地 put（自消息幂等再 put）；订阅先于启动全量装载注册，避免装载窗口丢广播。publish 失败 **fail-open**（log + `linkforge.bloom.publish{result=error}`），创建不受影响——漏广播的他机假阴性持续到其 rebuild/重启
-- **Bloom 定时 rebuild**：默认 24h（`LINKFORGE_BLOOM_REBUILD_INTERVAL_MS`，`LINKFORGE_BLOOM_REBUILD_ENABLED` 可关）旁路建新过滤器再原子替换；`selectAllCodes()` **仍装入逻辑删码**——rebuild 的价值是容量/fpp 重置与弥补漏广播，**不是**「从过滤器删除已删码」（经典 Bloom 做不到，码位不可复用）；`POST /api/admin/bloom/rebuild` 手动触发（仅租户 ADMIN JWT；MEMBER/API Key 403；单飞，重叠触发 409；多实例需各自调度或分别打到各实例——本接口只影响命中的那个进程）
-- **L1 失效广播**（`linkforge:l1:invalidate`）：update/disable/enable/delete 提交时广播一次（延迟双删不重复广播）；订阅端**只**剔本地 L1，不碰 Redis L2/absent/Bloom；**origin 跳过自己**防抹掉刚写穿的新 URL；publish 失败 fail-open；L1 TTL（默认 10s）仍作兜底
-- **仍 per-process**：指标 `linkforge.bloom.*` 与 `linkforge.l1.*` 只计本进程，看板曲线不是集群汇总（Grafana 标题 “this process”）；空值缓存与 Redis L2 是共享的；漏广播窗口（publish 失败/订阅断连）内他机仍可能假阴性或旧 URL，兜底 = 短 TTL + 定时 rebuild
-
-1. **Bloom 防穿透（A9）**：进程内 Guava `BloomFilter<String>` 只存短码。负答（`mightContain == false`）是权威否定 → 直接 404 不碰 Redis/MySQL；误判（fpp 默认 1e-4）只是多一次 DB miss 照常 404。启动 `ApplicationReadyEvent` 全量装载，创建成功即 `put`。禁用/过期/删除语义不变（Bloom 只挡「从未存在」）；已删码仍装进 Bloom（逻辑删除、码位不可复用）。装载失败自动 fail-open（`linkforge.bloom.loadfailed`）。**多实例**：创建即广播 put、订阅先于装载（见上「多实例」段）；漏广播窗口由定时 rebuild + 短 TTL 兜底。
-2. **空值缓存（B7）**：只缓存「DB 行读取结果为 null」这一种负答，键 `linkforge:absent:{code}`（哨兵 `"1"`）。**禁用/过期/不可渲染绝不写入**（行还在，启用后须立即生效）；创建成功后 DEL。TTL 60s+30s 抖动；`LINKFORGE_ABSENT_TTL_SECONDS<=0` 关闭。
-3. **TTL 抖动（防同批过期雪崩）**：正缓存与空值缓存 TTL 统一 `base + uniform[0, jitter]` 只向上抖——正缓存 `3600+300`、空值 `60+30`；同一批创建的码不再同时失效。
-4. **Caffeine L1（B8）**：进程内缓存 URL 字符串（与 Redis L2 同形状，不缓存行），maximum-size 10000、TTL 10s。**命中不跳过 singleflight/DB 行读**，禁用/过期语义零变化。多实例：resolution-changing 写路径广播失效、订阅只剔本地 L1（origin 跳过自己；见上「多实例」段），TTL 仍作兜底。
-5. **singleflight 防击穿（A10）**：同一短码的并发行读合并成一次在途读（`ConcurrentHashMap<code, CompletableFuture<行>>`，完成即摘除）。跟车等待超时（默认 500ms）自己读库（fail-open）。写路径提交后 `forget(code)`，写后到达的请求重新领头读新行。**不引入分布式锁**：在「每请求必须读行」前提下，分布式互斥只会把读串行化、拉长尾延迟。
-
-**行级 URL 校验门（B8 护栏）**：行的 `original_url` 不可渲染时一律 410，与缓存命中与否无关——「脏行 + 旧缓存未清」永远不会被旧缓存遮蔽成 302（IT 钉住）。
+- 每个新访客请求读取主库当前状态和版本。变更成功后才开始的请求读取新版本，已读到旧版本的在途请求可按旧快照完成。目标 URL 缓存命中时省掉 Redis 往返。
+- `SingleFlight` 只合并同进程中同一短码、同一版本的快照查询。跟随请求默认等待 500 ms，超时独立查询同一版本。普通单目标使用主记录上的 URL。
+- Bloom 和空值缓存用于观察缺失，漏收广播后新建码仍由主库查到。Redis pub/sub 刷新各实例的 Bloom 与 URL 提示，L1 TTL、定期 rebuild 和回填处理维护本地状态。已逻辑删除的短码仍占用，Bloom 位无法删除。
+- 双实例验证覆盖停用、改密、漏通知、迟到缓存回填、最终目标门禁，以及旧在途请求的版本边界。[T07 证据](docs/source-learning/2027-spring-review/batch-2-evidence.md#t07--两实例跳转)
 
 ### 点击统计管道（A7 Transactional Outbox）
 
 **设计**：热路径不直接触碰 RabbitMQ。跳转产生点击后在**同一 DB 事务**内写：① 同步明细 `lf_click_log`（`LINKFORGE_SYNC_CLICK_ENABLED`，默认开）；② Outbox `lf_outbox`（PENDING）。`ClickOutboxRelay`（默认批量 100、2s 轮询）投递到 `linkforge.click.exchange`，成功标 SENT；失败按 2^n 秒退避（上限 60s）重试。
 
-- **投递可靠性**：publish 走 correlated confirm + mandatory returns，broker ack 后才标 SENT；nack/路由不可达/确认超时（5s）一律退避重试；超过 `LINKFORGE_MQ_RELAY_MAX_ATTEMPTS`（默认 30）标 FAILED（指标 `linkforge.outbox.failed`；手工重放：`UPDATE lf_outbox SET status='PENDING', next_attempt_at=NULL WHERE status='FAILED'`）。**SENT 行**由定时清理删除：`linkforge.retention.sent-days` / `LINKFORGE_SENT_RETENTION_DAYS`（默认 **7** 天，`<=0` 关闭）。只删 `status='SENT'` 且 `sent_at` 早于窗口的行，PENDING / FAILED / 在途行不动；任务按批 `LIMIT`，重复执行是空操作。Outbox 的 `sent_at` 用数据库时钟比较。多实例 at-least-once，消费端 eventId 幂等兜底（`lf_consumed_event` 唯一索引 + 按天累加 `lf_click_daily`）；消费失败进死信 `linkforge.click.dlq`
+- **投递可靠性**：publish 走 correlated confirm + mandatory returns，broker 返回 ACK 且无退回才标 SENT；nack/路由不可达/确认超时（5s）一律退避重试；超过 `LINKFORGE_MQ_RELAY_MAX_ATTEMPTS`（默认 30）标 FAILED（指标 `linkforge.outbox.failed`；手工重放：`UPDATE lf_outbox SET status='PENDING', attempts=0, next_attempt_at=NULL WHERE status='FAILED' AND event_id='<待重放 ID>'`）。**SENT 行**由定时清理删除：`linkforge.retention.sent-days` / `LINKFORGE_SENT_RETENTION_DAYS`（默认 **7** 天，`<=0` 关闭）。只删 `status='SENT'` 且 `sent_at` 早于窗口的行，PENDING / FAILED / 在途行不动；任务按批 `LIMIT`，重复执行是空操作。Outbox 的 `sent_at` 用数据库时钟比较。多实例 at-least-once，消费端 eventId 幂等兜底（`lf_consumed_event` 唯一索引 + 按天累加 `lf_click_daily`）；消费失败进死信 `linkforge.click.dlq`
 - **关 sync 后明细不丢**：消费者为 UUID 事件回填 `lf_click_log`，明细/UV 最终一致；断 MQ/断 Relay 期间点击停在 outbox（跳转照常 302），恢复自动补投
 - **对账**：`ClickLogReconciler`（默认 30s）仅 sync 开启时运行（直连补聚合安全网）；sync 关闭时追平完全由 outbox 承担
-- **手工对账**（sync 开时两边应相等）：
+- **独立对账**按已知事件清单连接明细、Outbox、去重、日汇总、变体桶及 Webhook。下方查询可查看全局总量，详细恢复步骤和成品差异表见验收记录。[T10 独立对账](docs/source-learning/2027-spring-review/batch-3-evidence.md#t10--已知事件集对账与恢复)
 
 ```sql
 SELECT (SELECT COUNT(*) FROM lf_click_log) AS detail,
@@ -484,7 +481,7 @@ SELECT (SELECT COUNT(*) FROM lf_click_log) AS detail,
 **设计**：建链/改链携带 `accessPassword`（4–64 字符）即受保护。库里只存 **BCrypt 哈希**（`access_password_hash`，V7），哈希与明文**永不出 API/CSV/日志**；清除走显式 `SET NULL`（MyBatis-Plus 默认 NOT_NULL 策略会跳过 null 字段，IT 钉住 DB 列确为 NULL）。
 
 - **受保护 GET**：无有效凭证 → 200 解锁页（页面不出现目标 URL 与 title，`noindex`+`no-store`），**不计点击**；HEAD → 401（探测方知道要凭证）；预览 bot 看到 unlock 页同样不计
-- **解锁**：`POST /r/{code}/unlock` 成功 → 303 回 `/r/{code}` + `Set-Cookie lf_ac_{code}`（`Path=/r/{code}`、`HttpOnly`、`SameSite=Lax`、默认 1 小时）；失败 → 401 + 解锁页（不提示剩余次数）
+- **解锁**：`POST /r/{code}/unlock` 成功设置 `lf_ac_{code}` Cookie（同链路径、HttpOnly、SameSite=Lax、默认 1 小时）。浏览器表单发送 `flow=browser`，成功显示同源继续页并发起新的 GET，保留同源表单 CSP。原调用方式成功仍返回 303 到 `/r/{code}`。密码错误返回 401 与解锁表单。
 - **cookie 语义**：值 = `{exp}.{HMAC-SHA256 签名}`，绑定 linkId+code+exp+**pwdVer**（当前哈希 SHA-256 前 8 字节）——**改/清密码后旧 cookie 即刻失效**；常量时间比较；跨链不通用；密钥由 `JWT_SECRET` 域分离派生（无新增 env；轮换 JWT_SECRET 会使全部解锁 cookie 失效）
 - **爆破防护**：unlock **先两级限流、后 BCrypt**（同 IP 同码 5 次/300s + 同码总量 50 次/300s）——否则 BCrypt 的几十 ms CPU 会被打成 DoS；IT 用「第 6 次提交**正确**密码仍 429」钉住顺序
 - **判定顺序（D-Bw345-51）**：B9 BLOCK 403 → 密码门 → B9 WARN → B2 → 302。受保护的恶意链不给解锁页
@@ -505,7 +502,7 @@ SELECT (SELECT COUNT(*) FROM lf_click_log) AS detail,
 **A/B 权重分流**（一码多目标）：同一短码可挂 0..N 条加权 variant，N=0 时行为与旧链逐字一致（跳 `original_url`）。
 
 - **写路径**：创建/更新可选 `variants`（`[{key, url, weight}]`；key `[A-Za-z0-9_-]{1,32}` 同链唯一、区分大小写；weight 1..10000 正整数，按相对权重抽、总和不必为 100；每链 ≤10）。**整表替换语义**（不传=不动、空数组=清空回单目标），校验（数量、key 唯一、URL 走与创建同款 `requireHttpUrl` + 门禁 BLOCK 检查）在**任何写之前**，替换 delete+insert 走 `TransactionTemplate` 原子。`original_url` 仍必填（列表/QR/门禁/详情展示面不变）；详情 JSON 带 `variants`，CSV 导出保持旧 6 列不破脚本。**控制台编辑无损**：控制台保存时以打开时的 variants 快照比对，未改动就不提交 `variants` 字段，真改动也把每条的 `matchRule` 原样带回——在控制台改个标题不会再把动态路由规则整表清空（外部审计 M6）
-- **热路径**：抽签点在全部链层门禁（B9 BLOCK → B3 密码 → WARN 放行）通过后、构造 302 前（`VariantPicker` 权重累积抽签，每成功 302 一次索引点查，O(≤10)）；BLOCK/Locked/WARN 路径不查 variants；**门禁/密码/UTM 的评估对象仍是链层 `original_url`**。`unlock` 成功 303 回 `/r/{code}`，抽签发生在解锁后的 GET——密码链解锁后照常分流
+- **热路径**：抽签点在全部链层门禁（B9 BLOCK → B3 密码 → WARN 放行）通过后、构造 302 前（`VariantPicker` 权重累积抽签，读取该次主记录版本的不可变快照，再检查最多 10 个变体）；BLOCK/Locked/WARN 路径不查 variants；密码和 UTM 基于链层配置，最终变体目标也要重新校验可渲染性和门禁。`unlock` 成功 303 回 `/r/{code}`，抽签发生在解锁后的 GET——密码链解锁后照常分流
 - **缓存与多实例**：L1/L2 仍缓存 `original_url` 作加速提示；**有 variants 时最终 `Location` 以抽签为准**。variants 变更（创建带 variants / 更新替换）走既有 `publishL1Invalidate` 广播（C2 链路，订阅只剔本地 L1）
 - **统计**：`V10__link_variant.sql` 建 `lf_link_variant`（`uk_link_variant (link_id, variant_key)`，`variant_key` 内联 `utf8mb4_0900_bin` 大小写敏感）+ `lf_click_log.variant` 可空列。点击事件带所抽 key，`consume` 在既有维度之后**仅当 variant 非空**写 `dim_type=variant`（无 variant 不写该维）；`dim=variant` 合法，`dim=geo` 等非法仍 400
 - **动态路由（批次 3a）**：variant 可带可选 `matchRule`（JSON：`devices`/`os`/`languages`/`timeWindows`，键内 OR、键间 AND；写入严格校验、非法 400，跳转读时容错降级为通配）。抽签前先按请求特征（UA 分类的设备/os——与统计分桶同一份实现、Accept-Language 主标签、规则时区下的当前时刻）收窄候选集，无一命中则回退全体抽签，规则只收窄、永不指空。Geo 维度仍不做。**跨午夜时间窗的星期归属（S/N 波，审计 S4-4）**：`timeWindows` 中 `from > to` 的跨午夜窗（如周一 23:00 → 次日 02:00），午夜后的尾段按**开窗日**（起始那天）的星期判定——周二凌晨 01:00 落在「周一开窗」的窗内，而不是按周二判定；非跨午夜窗仍按当日星期
@@ -563,10 +560,10 @@ curl -X POST -H "X-API-Key: lfk_xxxxxxxx_xxx" -H "Content-Type: application/json
 - **抓取端点**：`/actuator/prometheus` 由专用令牌守卫——`Authorization: Bearer {LINKFORGE_METRICS_SCRAPE_TOKEN}` 常量时间比较；**令牌未配置 = 对所有请求 401（fail-closed）**；API Key 打它 403；令牌不进仓库（`.env` 与 `ops/observability/scrape-token` 各一份，后者 gitignore；Prometheus 原生 `authorization.credentials_file`；**文件须对容器内进程可读，见「常见坑」**）
 - **一键起观测栈**：`docker compose --profile observability up -d`（默认 up 不含）。镜像 tag 写死（prom/prometheus:v2.55.1、grafana/grafana-oss:11.3.0），端口只绑 127.0.0.1。Prometheus 是 9090，Grafana 宿主机端口是 3001（容器内仍是 3000，避开本机已被占用的 3000）；Grafana 密码 `GRAFANA_ADMIN_PASSWORD`（默认值仅限本机）；看板「LinkForge SLO」自动 provision（datasource uid `linkforge-prom`），截图见 `docs/img/grafana-*.png`
 - **看板**：跳转 QPS/状态、P50/P95/P99（直方图）、SLO 达标率（≤100ms）与 5xx 率、跳过与限流拒绝、L1（本进程）/ L2（Redis）命中、Bloom（本进程）/ absent、singleflight、fail-open、Outbox/Webhook 积压、API Key、门禁与解锁、JVM/Hikari。L1 与 Bloom 面板不是集群命中率。**SLO 阈值是 Demo 目标不是生产承诺**；`DashboardMetricsIT` 断言看板引用的每个指标都真实存在于 scrape
-- **tag 有界**：任何 tag 不含 code/URL/域名/IP/用户/Key id，`uri` 只出现模板值（`/r/{code}`）；`http.server.requests` 开 percentile 直方图 + SLO 桶（仅该 meter）；积压 gauge（`BacklogGauges` 每 15s 采样，不在 scrape 线程查库，失败保留上次值）
+- **tag 有界**：任何 tag 不含 code/URL/域名/IP/用户/Key id，`uri` 只出现模板值（`/r/{code}`）；`http.server.requests` 开 percentile 直方图 + SLO 桶（仅该 meter）；积压 gauge（`BacklogGauges` 每 15s 采样，不在 scrape 线程查库，失败保留整次采样和时间戳）。Outbox 和 Webhook 都暴露最老待处理年龄。告警按最新采样区分积压过旧与采样停滞
 - **关联与错误日志（S/N 波，审计 N1）**：每个响应带 `X-Correlation-Id` 响应头（服务端生成、不采信入站值），服务端日志行以 `[%X{cid}]` 标注同一 id，一次请求的前后端证据可按 id 对齐；5xx 或带 cause 的 `BizException` 由全局异常处理器在服务端**恰好记一次** error（含堆栈与 cause 链），wire 仍只回固定文案——如 Bloom 手动重建失败只回 `bloom rebuild failed`，底层 SQL/连接细节只进服务端日志、不进响应体
 
-### 数据迁移（Flyway，V1–V15）
+### 数据迁移（Flyway，V1–V20）
 
 schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移（`baseline-on-migrate=true`）：
 
@@ -574,7 +571,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 - **已到 v1.0.0 schema 的存量卷**（表齐、无 `flyway_schema_history`）：自动记 baseline（version 1）跳过 V1，无需删卷，幂等可重复跑；`scripts/migrate.sh` 可对存量库单独驱动
 - **更老的卷**（缺 `lf_click_daily`/`lf_consumed_event`）：先按 `db/schema.sql` 里的 `CREATE TABLE IF NOT EXISTS` 补表（幂等）再启动
 
-`db/schema.sql` 仅作历史参考，不再被执行；新增 DDL 一律写 `db/migration` 新版本（V7 = `access_password_hash`；V8 = API Key `scope` + 用户 `tenant_role`；V9 = webhook 聚合三列 + `lf_webhook_agg_buffer`；V10 = `lf_link_variant` + `lf_click_log.variant` 列；V11 = 用户 `token_version` / `must_change_password` + `lf_refresh_token`；V12 = `lf_tenant_invitation` + 存量空角色回填 MEMBER；V13 = 链接 `tags` 列 + variant `match_rule` 列；V14 = `lf_malicious_host`；V15 = `lf_webhook_flush_state` 聚合冲刷序号）。
+`db/schema.sql` 仅作历史参考，不再被执行；新增 DDL 一律写 `db/migration` 新版本（V7 = `access_password_hash`；V8 = API Key `scope` + 用户 `tenant_role`；V9 = webhook 聚合三列 + `lf_webhook_agg_buffer`；V10 = `lf_link_variant` + `lf_click_log.variant` 列；V11 = 用户 `token_version` / `must_change_password` + `lf_refresh_token`；V12 = `lf_tenant_invitation` + 存量空角色回填 MEMBER；V13 = 链接 `tags` 列 + variant `match_rule` 列；V14 = `lf_malicious_host`；V15 = `lf_webhook_flush_state` 聚合冲刷序号）。V16 修复变体桶排序规则，V17 加当前路由版本，V18 加历史快照，V19 保存点击实际版本，V20 为积压采样增加索引。升级应用先暂停旧版写入。V16 存量修复与不可还原窗口见[分桶迁移记录](docs/source-learning/2027-spring-review/batch-1-evidence.md#t04--存量窗口)。
 
 ## ⚙️ 配置参考
 
@@ -668,29 +665,29 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 | 密码短链 | `linkforge.link.unlock{result=ok\|bad_password\|rate_limited}`、`linkforge.link.locked` |
 | API Key | `linkforge.apikey.auth{result=ok\|invalid\|revoked\|ambiguous}`、`.quota.rejected{window}` |
 | Webhook | `linkforge.webhook.delivery{result}`、`.enqueued`、`.blocked`、`.enqueue.failed{reason}`、`.relay.skipped{reason}`、`.aggregate.flush{result=ok\|partial\|error}`（C1 聚合冲刷） |
-| Outbox | `linkforge.outbox.sent`、`.failed`、gauge `.pending`；gauge `linkforge.webhook.pending` / `.failed` |
+| Outbox | `linkforge.outbox.sent`、`.failed`、gauge `.pending`；gauge `linkforge.webhook.pending` / `.failed`。Prometheus 另暴露 `linkforge_outbox_oldest_pending_seconds`、`linkforge_webhook_oldest_pending_seconds` 和 `linkforge_backlog_sampled_timestamp_seconds` |
 | HTTP/JVM | `http.server.requests`（percentile 直方图 + SLO 桶）、Hikari、JVM（Boot 自带） |
 
 ## 🧪 测试与质量
 
-- **508 例**（tag v2.0.0 时 211 → 抛光 220 → C1 261 → C2 +20 → C3 +26 → C4 +8 → C5 +4 → 批次 1 +16 → 批次 2a +18 → 批次 2b +13 → 批次 3a +34 → 批次 3b +40 → 外部审计修复波 +32 → S/N 波 +36）：surefire 纯单测 **226** + failsafe Testcontainers 集成 **280** + 时区 fork **2**（`WebhookRetryClockIT` 独立 fork 到 Asia/Shanghai，钉 DB 时钟退避）。静态徽章会随例数变化，以本行拆分为准
+- CI 运行 Maven 全量测试、Node 契约、纯 prod 冒烟、Chromium 回归、独立对账和故障演练。接受结果按具体提交记录在任务书，测试数来自对应 CI 输出。[验收索引](docs/source-learning/2027-spring-review/development-plan.md)
 - **红先纪律**：每个特性先提交测试（CI 红 = 证据）再提交实现（CI 绿）；B 波 3+4+5 轮 13 次分支红全部留档根因（progress.md）
-- **CI**：GitHub Actions `mvn -B verify`（ubuntu + 原生 Docker Testcontainers），push 即跑，main 恒绿
+- **CI**：GitHub Actions `mvn -B verify`（ubuntu + 原生 Docker Testcontainers），main、功能分支、修复分支的 push 和 PR 运行
 - **连接预算口径**：集成测试共享一个 Testcontainers MySQL（`--max-connections=500` 是**配置侧天花板**）；上下文峰值 ≈ 27×10+15×4 = **330 是最坏情形推导值**（每上下文 Hikari 同时满池的纸面相加；42 个 *IT、15 个显式 4，其中 C1/C2/C3/C4 新增各 3/4/2/1 个均 4，C5 零新 IT；时区 fork 独立 JVM 另计），余量 170，全绿即零 `Too many connections`。三个 relay-enabled webhook IT 钉 `@DirtiesContext(AFTER_CLASS)`，类结束即关上下文，实际峰值低于纸面。（注：330 是 C5 时点的推导；批次 1–3 累计新增 25 个 *IT 类（现共 67 个）后纸面峰值待重算，「全绿即零 `Too many connections`」的实测结论不变）
 - **对账与故障演练**：`scripts/mq-drill.sh` / `scripts/outbox-drill.sh` 断 MQ 追平；`scripts/fault-drill.sh`（C4）redis 停服 / webhook 5xx / mysql 只读三段，本机实测 `FAULT DRILL OK`（C5 于 tip `e0c567c` 复验，2026-11-01：只读态 GET /r 仍 302——点击记账 fail-open，HEAD 保留次要；PASS 行原文见 [docs/progress.md](docs/progress.md) C5 章 Compose 手验证据），回归皆绿
-- 审计证据与逐轮记录：[docs/progress.md](docs/progress.md)。P0–FE 各章是历史快照；文末索引和 v3.0.0 冻结章对应当前口径
+- 审计证据与逐轮记录：[docs/progress.md](docs/progress.md)。P0–FE 各章是历史快照；文末索引与 2027 春招任务书可定位各阶段证据
 
 ## 📈 性能与压测
 
-见 [docs/bench.md](docs/bench.md)。下面是 **Windows 历史数字**（`df904f8`，2026-10-24，Docker Desktop/WSL2，固定窗口限流时期，早于 A7–B8、B6 滑窗，也早于 3.0.0），**不是本版成绩**：health 基线 888 QPS；跳转写路径分解：关同步明细后 13→276 QPS、P50 678→31ms；缓存命中率 100%。**B10 Linux bench 仍未跑**，3.0.0 不补任何新数字。密码门、域名名单和滑窗 ZSET 都在热路径上，本版吞吐没有新的实测。
+旧版与春招实现各跑三次热 HEAD、默认 GET 和仅 Outbox GET，并校验每次的 302 与 Location。报告列出 P95/P99、有效吞吐、主记录与快照 SQL、Hikari 等待和双实例慢库行为。[Linux 性能对照](docs/bench.md#2027-春招--同机跳转对照)
 
 ## 🗺️ 待办与后续
 
-2027 春招打磨已选定 4–6 周开发周期。任务优先级、依赖和验收以[开发任务书](docs/source-learning/2027-spring-review/development-plan.md)为准，问题证据见[三轮调研定稿](docs/source-learning/2027-spring-review/decision-report.md)。下表记录其余待办，详见[历史 Backlog](docs/backlog.md)。
+2027 春招交付按五批验收。任务优先级、依赖和验收以[开发任务书](docs/source-learning/2027-spring-review/development-plan.md)为准，问题证据见[三轮调研定稿](docs/source-learning/2027-spring-review/decision-report.md)。下表记录其余待办，详见[历史 Backlog](docs/backlog.md)。
 
 | 状态 | 事项 |
 |------|------|
-| 已排期 | B10 Linux 基线与复测，见任务书 T01、T13 |
+| 已复测 | B10 Linux 基线与复测，见任务书 T01、T13 和性能报告 |
 | 登记，不排期 | Geo、短码防枚举、实时点击流、UTM 构建器、Bot 过滤扩展 |
 | 登记，不排期 | 成员管理控制台；feed 条数/字节上限与流式落库；创建幂等 owner CAS；API Key retention；端口白名单 / 出口代理 |
 | 明确砍掉 | 独立 SPA；恶意 feed 的逐跳重定向校验；熔断框架 |
@@ -702,6 +699,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 
 | 版本 | 日期 | 内容 |
 |------|------|------|
+| **2027 春招** | 2026-12-02 | 五批验收。版本路由、点击归因与对账，RabbitMQ 4.4.1，Flyway V1–V20，Chromium 与本机复走主线。[交付证据](docs/source-learning/2027-spring-review/development-plan.md) |
 | **v3.0.0** | 2026-11-08 | 功能冻结。pom 升到 3.0.0（OpenAPI 随 build-info）。产品祖先 `3f545cc`：Muse 批次 1–3 与修复波、S/N 波都已在这条线上。独立复审 **PASS_WITH_NITS**，508/508，Gate M1–M8 通过。接受的披露：浏览器未手点；导入崩溃不宣称恰好一次；`DimBreakdownIT` 历史 flaky。延期项只登记。无新迁移（V1–V15），无新功能。C5 那次冻结后来按指令解冻过；这一版是重新冻结 |
 | **解冻批次 1–2（含于 v3.0.0）** | 2026-11-07 | C5 冻结后经运营者指令解冻：批次 1 审计修复（登录双桶限流 + 失败时序恒定、stats 口径统一、Webhook 冲刷快照删除、Outbox 状态守卫、update 单事务、BizException 拆 httpStatus/code）→ 批次 2a 认证地基（access 1h + refresh 轮换/重用检测、token_version、过滤器状态复查、强制改密；V11）→ 批次 2b 团队协作（邀请、成员管理、最后 ADMIN 护栏、管理员重置；V12）；测试 319→366；两批各带收尾文档对账 |
 | **解冻批次 3（含于 v3.0.0）** | 2026-11-08 | P1 主体：3a 链接标签/关键词检索 + variant 动态路由（设备/语言/时间窗规则收窄抽签；V13）→ 3b 原始点击导出（10 万行上限）、A/B 分布拟合诊断、幂等深化（请求指纹 409、重放不烧限流、导入支持 Idempotency-Key）、URLhaus 恶意域名 feed 同步（默认关；V14）；测试 366→440；收尾文档对账随批完成 |

@@ -53,11 +53,6 @@ both_relays_waiting() {
   [[ "$result" == $'linkforge\t'* && "$result" == *$'\nlinkforge_b\t'* ]]
 }
 
-queue_ready_count() {
-  docker exec -u rabbitmq "$broker" rabbitmqctl -q list_queues name messages_ready |
-    tr -d '\r' | awk -v name="$1" '$1==name { print $2 }'
-}
-
 run_dual_relay() {
   local output=target/dual-relay code=springaudit event lock_pid lock_session relay_a_session started recovered failed_sample
   mkdir -p "$output"
@@ -70,9 +65,8 @@ run_dual_relay() {
   [[ $(metric_value linkforge_webhook_failed "$output/empty.metrics") == 0 ]]
   [[ $(metric_value linkforge_outbox_pending "$output/empty.metrics") == 0 ]]
 
-  mq declare queue name=linkforge.fixture.confirm durable=false
-  mq declare binding source=linkforge.click.exchange destination_type=queue \
-    destination=linkforge.fixture.confirm routing_key=click.recorded
+  broker_management observation-queue linkforge.fixture.confirm
+  broker_management bind linkforge.fixture.confirm
   sql "CREATE TRIGGER fixture_defer_outbox BEFORE INSERT ON lf_outbox FOR EACH ROW
     SET NEW.next_attempt_at=NOW() + INTERVAL 25 SECOND, NEW.created_at=NOW() - INTERVAL 125 SECOND"
   reconcile_fixture click 1
@@ -109,6 +103,13 @@ run_dual_relay() {
   wait_for 25 assert_sql "SELECT status FROM lf_outbox WHERE event_id='$event'" SENT
   recovered=$((SECONDS-started))
   wait_for 25 consumed 1
+  primary_drained() {
+    local messages
+    messages=$(docker exec -u rabbitmq "$broker" rabbitmqctl -q list_queues name messages |
+      tr -d '\r' | awk '$1=="linkforge.click.queue" { print $2 }')
+    [[ "$messages" == 0 ]]
+  }
+  wait_for 15 primary_drained
   assert_sql "SELECT COUNT(*) FROM lf_consumed_event WHERE event_id='$event'" 1
   assert_sql "SELECT COUNT(*) FROM lf_click_log WHERE COALESCE(event_id,CONCAT('log-',id))='$event' AND link_version=1 AND BINARY variant='A'" 1
   assert_sql "SELECT clicks FROM lf_click_dim_daily WHERE link_id=(SELECT id FROM lf_short_link WHERE code='$code') AND dim_type='variant' AND BINARY dim_value='A'" 1

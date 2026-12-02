@@ -4,7 +4,7 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
-jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console|reconcile|relay|slow]}
+jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console|reconcile|relay|slow|rabbit-migration]}
 commit=${2:?Record the source commit}
 profile=${3:-dev}
 mode=benchmark
@@ -14,6 +14,7 @@ case "$profile" in
   reconcile) mode=reconcile; profile=dev ;;
   relay) mode=relay; profile=dev ;;
   slow) mode=slow; profile=dev ;;
+  rabbit-migration) mode=rabbit-migration; profile=dev ;;
 esac
 [[ -f "$jar" && "$profile" =~ ^(dev|prod)$ ]]
 if command -v cygpath >/dev/null; then jar=$(cygpath -aw "$jar"); fi
@@ -26,22 +27,36 @@ app_b="$stack-app-b"
 prometheus="$stack-prometheus"
 java_image=${JAVA_IMAGE:-eclipse-temurin:17-jre}
 node_image=${NODE_IMAGE:-node:22.23.5-bookworm-slim}
+rabbit_old_image='rabbitmq:3.13.7-management-alpine@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281'
+rabbit_bridge_image='rabbitmq:4.2.9-management-alpine@sha256:f61cca7e9e3e75a42104d11115e09ad40caf8b938366206df32464d7c2bf2beb'
+rabbit_release_image='rabbitmq:4.4.1-management-alpine@sha256:e5912b7339fb6562df504f7c3f82da41848890eb587f349980a3576a57c79f44'
+rabbit_image=${RABBIT_IMAGE:-$rabbit_release_image}
+rabbit_volume="$stack-rabbit-data"
+rabbit_restored_volume="$stack-rabbit-restored"
 password=local-isolated-fixture-only
+fixture_db=linkforge
+rabbit_backup_dir=
 requests=${REQUESTS:-1500}
 warmup=${WARMUP:-300}
 concurrency=${CONCURRENCY:-10}
 
 cleanup() {
   local code=$?
+  docker unpause "$broker" >/dev/null 2>&1 || true
   if (( code != 0 )); then
-    for container in "$app" "$app_b" "$prometheus"; do
+    for container in "$app" "$app_b" "$prometheus" "$broker"; do
       if docker container inspect "$container" >/dev/null 2>&1; then
         docker logs --tail 40 "$container" 2>&1 || true
       fi
     done
   fi
   docker rm -f -v "$app" "$app_b" "$prometheus" "$broker" "$redis" "$mysql" >/dev/null 2>&1 || true
+  docker volume rm "$rabbit_volume" "$rabbit_restored_volume" >/dev/null 2>&1 || true
   docker network rm "$stack" >/dev/null 2>&1 || true
+  if [[ -n "$rabbit_backup_dir" ]]; then
+    rm -f -- "$rabbit_backup_dir/broker.tar.gz" "$rabbit_backup_dir/mysql.sql"
+    rmdir -- "$rabbit_backup_dir"
+  fi
 }
 docker network create "$stack" >/dev/null
 trap cleanup EXIT
@@ -50,10 +65,22 @@ docker run -d --name "$mysql" --network "$stack" --network-alias mysql --cpus 2 
   -e MYSQL_USER=linkforge -e MYSQL_PASSWORD="$password" mysql:8.0 \
   --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --performance-schema=ON >/dev/null
 docker run -d --name "$redis" --network "$stack" --network-alias redis --cpus 1 --memory 256m redis:7-alpine >/dev/null
-docker run -d --name "$broker" --network "$stack" --network-alias rabbit --cpus 1 --memory 768m \
-  -e RABBITMQ_DEFAULT_USER=linkforge -e RABBITMQ_DEFAULT_PASS="$password" rabbitmq:3.13-management-alpine >/dev/null
+start_broker() {
+  local image=$1 mount=()
+  if [[ -n "${2:-}" ]]; then mount=(-v "$2:/var/lib/rabbitmq"); fi
+  docker run -d --name "$broker" --hostname rabbit --network "$stack" --network-alias rabbit \
+    --cpus 1 --memory 768m "${mount[@]}" -e RABBITMQ_NODENAME=rabbit@rabbit \
+    -e RABBITMQ_DEFAULT_USER=linkforge -e RABBITMQ_DEFAULT_PASS="$password" "$image" >/dev/null
+}
+if [[ "$mode" == rabbit-migration ]]; then
+  rabbit_image=$rabbit_old_image
+  docker volume create "$rabbit_volume" >/dev/null
+  start_broker "$rabbit_image" "$rabbit_volume"
+else
+  start_broker "$rabbit_image"
+fi
 
-sql() { docker exec -e MYSQL_PWD="$password" "$mysql" mysql -NBr -uroot linkforge -e "$1"; }
+sql() { docker exec -e MYSQL_PWD="$password" "$mysql" mysql -NBr -uroot "$fixture_db" -e "$1"; }
 driver() {
   docker run --rm -i --network "$stack" --cpus 1 --memory 256m \
     -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" -e BASE_URL="${DRIVER_BASE_URL:-http://app:8080}" \
@@ -81,13 +108,13 @@ for image in "$java_image" "$node_image"; do
 done
 echo "source=$commit profile=$profile requests=$requests warmup=$warmup concurrency=$concurrency"
 docker info --format 'kernel={{.KernelVersion}} arch={{.Architecture}} cpu={{.NCPU}} memoryBytes={{.MemTotal}}'
-docker image inspect --format '{{.RepoTags}} {{.Id}}' "$java_image" "$node_image" mysql:8.0 redis:7-alpine rabbitmq:3.13-management-alpine
+docker image inspect --format '{{.RepoTags}} {{.Id}}' "$java_image" "$node_image" mysql:8.0 redis:7-alpine "$rabbit_image"
 docker run --rm "$java_image" java -version
 
 start_app() {
   local instance=${3:-$app} alias=${4:-app} db_user=${5:-linkforge}
   local jwt=() ports=() fixture=()
-  if [[ "$mode" == reconcile || "$mode" == relay ]]; then
+  if [[ "$mode" == reconcile || "$mode" == relay || "$mode" == rabbit-migration ]]; then
     fixture=(-e LINKFORGE_WEBHOOK_SECRET_KEY=bGlua2ZvcmdlLWl0LXdlYmhvb2stbWFzdGVyLWtleSE=
       -e LINKFORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS=true -e LINKFORGE_WEBHOOK_RELAY_ENABLED=false)
   fi
@@ -98,7 +125,7 @@ start_app() {
   fi
   docker create "${ports[@]}" "${fixture[@]}" --name "$instance" --network "$stack" --network-alias "$alias" --cpus 2 --memory 1g \
     -e SPRING_PROFILES_ACTIVE="$profile" -e TZ=Asia/Shanghai \
-    -e 'SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/linkforge?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai' \
+    -e "SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/$fixture_db?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai" \
     -e SPRING_DATASOURCE_USERNAME="$db_user" -e SPRING_DATASOURCE_PASSWORD="$password" \
     -e SPRING_DATA_REDIS_HOST=redis -e SPRING_RABBITMQ_HOST=rabbit \
     -e SPRING_RABBITMQ_USERNAME=linkforge -e SPRING_RABBITMQ_PASSWORD="$password" \
@@ -107,6 +134,7 @@ start_app() {
     -e LINKFORGE_REDIRECT_RATE_MAX=1000000 -e LINKFORGE_MQ_RELAY_FIXED_DELAY_MS=500 \
     -e LINKFORGE_MQ_RECONCILE_INITIAL_DELAY_MS=3600000 -e LINKFORGE_MQ_RELAY_BATCH_SIZE=100 \
     -e LINKFORGE_SYNC_CLICK_ENABLED="$1" -e LINKFORGE_METRICS_SCRAPE_TOKEN="$password" \
+    -e LINKFORGE_MQ_LISTENER_AUTO_STARTUP="${FIXTURE_CONSUMER_ENABLED:-true}" \
     "$java_image" java -Xms256m -Xmx512m -jar /linkforge.jar >/dev/null
   docker cp "$jar" "$instance:/linkforge.jar"
   docker start "$instance" >/dev/null
@@ -141,10 +169,15 @@ digest_deltas() {
   ' <(printf '%s\n' "$before") - <<< "$after"
 }
 
-mq() { docker exec "$broker" rabbitmqadmin -q -u linkforge -p "$password" "$@"; }
-publish() {
-  mq publish exchange=linkforge.click.exchange routing_key=click.recorded payload="$1" \
-    'properties={"content_type":"application/json"}'
+broker_management() {
+  docker run --rm -i --network "$stack" --cpus 1 --memory 256m \
+    -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" "$node_image" node --input-type=module - "$@" \
+    < scripts/rabbit-management-fixture.mjs
+}
+publish() { broker_management publish "$1"; }
+queue_ready_count() {
+  docker exec -u rabbitmq "$broker" rabbitmqctl -q list_queues name messages_ready | \
+    tr -d '\r' | awk -v name="$1" '$1==name { print $2 }'
 }
 assert_sql() {
   local actual
@@ -155,15 +188,9 @@ assert_sql() {
   fi
 }
 
-remove_click_binding() {
-  mq delete binding source=linkforge.click.exchange destination_type=queue \
-    destination=linkforge.click.queue properties_key=click.recorded
-}
-restore_click_binding() {
-  mq declare binding source=linkforge.click.exchange destination_type=queue \
-    destination=linkforge.click.queue routing_key=click.recorded
-}
-dlq_ready() { [[ "$(mq -f tsv list queues name messages | tr -d '\r' | awk '$1=="linkforge.click.dlq" {print $2}')" == 1 ]]; }
+remove_click_binding() { broker_management unbind; }
+restore_click_binding() { broker_management bind; }
+dlq_ready() { [[ $(queue_ready_count linkforge.click.dlq) == 1 ]]; }
 
 prod_smoke() {
   start_app false missing-jwt
@@ -220,6 +247,12 @@ if [[ "$mode" == smoke ]]; then prod_smoke; exit; fi
 if [[ "$mode" == reconcile ]]; then
   source scripts/click-reconciliation-drill.sh
   run_click_reconciliation
+  exit
+fi
+if [[ "$mode" == rabbit-migration ]]; then
+  source scripts/click-reconciliation-drill.sh
+  source scripts/rabbit-migration-drill.sh
+  run_rabbit_migration
   exit
 fi
 if [[ "$mode" == relay ]]; then

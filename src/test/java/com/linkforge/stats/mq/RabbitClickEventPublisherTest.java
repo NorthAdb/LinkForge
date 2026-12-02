@@ -64,6 +64,7 @@ class RabbitClickEventPublisherTest {
         whenSending(correlation -> {});
         assertThatThrownBy(() -> publisher.publish(event))
                 .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("publisher confirm timed out for event stable-event")
                 .hasCauseInstanceOf(TimeoutException.class);
     }
 

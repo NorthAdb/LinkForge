@@ -1,12 +1,6 @@
-# LinkForge · Demo 讲稿（10–15 分钟 · v3.0.0 功能冻结）
+# LinkForge 面试演示讲稿
 
-> **用途**：春招现场照着说。默认 **12 分钟**，卡点可以收到 10 分钟，追问多就用到 15 分钟。  
-> **对齐**：讲的是 **v3.0.0**。产品祖先 `3f545cc`，独立复审 PASS_WITH_NITS，测试 508，Flyway V1–V15。命令以仓库 README「五步跑通」和「面试 Demo 五步」为准。简历口径见 [`docs/resume.md`](resume.md)。  
-> **终端**：提示符是 `PS` 时只贴 PowerShell 代码块。bash 块贴进去会报 `is not recognized`。  
-> **数字**：只报 **508 = 226 UT + 280 IT + 2 tz**。pom **3.0.0**。不报 QPS。  
-> **本文件没有新的 Compose 实测。** `SMOKE OK` / `FAULT DRILL OK` 的原文在 [`docs/progress.md`](progress.md) C5 章，实跑日 2026-11-01 Asia/Shanghai，代码 tip **`e0c567c`**（smoke **8** PASS，fault-drill **7** PASS，无 SKIP）。那次跑的是当时的 jar，不是 3.0.0 的新压测。现场要跑就现场跑；没跑就说「证据在 progress，我今天不临时改口」。
-
----
+> 现场优先讲春招三分钟案例。下方十二分钟长版保留 2026-11-08 冻结时的版本、数字与演示证据。
 
 ## 2027 春招短讲 · 3 分钟讲清一个案例
 
@@ -22,6 +16,8 @@
 业务追问用两个操作会话讲 409 和刷新后的决定。中间件追问用解除绑定、重试、恢复和原 eventId 重放的记录。遇到容量问题时先说明测试环境和负载；双 Relay 接管与同负载复测沿任务书继续验收。[开发任务书](source-learning/2027-spring-review/development-plan.md) · [岗位的侧重点](source-learning/2027-spring-review/round-3-jobs.md)
 
 ## 冻结版完整功能演示（默认 12 分钟）
+
+以下是历史长版。当前 Linux 与 Chromium 入口见第五批。[干净环境走查](source-learning/2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查)
 
 | 钟点 | 段 | 做什么 | 可砍 |
 |------|----|--------|------|
