@@ -11,6 +11,11 @@ const { chromium } = createRequire(resolve(dependencies, 'package.json'))('playw
 const browser = await chromium.launch();
 const page = await browser.newPage({ baseURL });
 page.setDefaultTimeout(15_000);
+const pageErrors = [];
+page.on('pageerror', error => {
+  pageErrors.push(error.message);
+  console.error('Browser page error:', error.message);
+});
 const code = 'springpreview';
 const detailPath = '/api/links/' + code;
 const defaultLocation = 'https://example.com/spring-default';
@@ -175,6 +180,11 @@ try {
   await page.locator('#versionClickReport').scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'target/browser/route-version-report.png', fullPage: true });
   console.log('PASS console report v1, v2/' + publishedVariant + ' and v5 each contain one visit');
+  assert.deepEqual(pageErrors, []);
+} catch (error) {
+  await mkdir('target/browser', { recursive: true });
+  await page.screenshot({ path: 'target/browser/route-console-failure.png', fullPage: true });
+  throw error;
 } finally {
   await browser.close();
 }
