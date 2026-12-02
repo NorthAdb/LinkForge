@@ -39,7 +39,7 @@ sample_after() {
 }
 
 relay_waiters() {
-  sql "SELECT t.PROCESSLIST_USER, t.PROCESSLIST_ID
+  sql "SELECT DISTINCT t.PROCESSLIST_USER, t.PROCESSLIST_ID
     FROM performance_schema.data_lock_waits w
     JOIN performance_schema.threads t ON t.THREAD_ID=w.REQUESTING_THREAD_ID
     WHERE t.PROCESSLIST_USER IN ('linkforge','linkforge_b')
@@ -54,7 +54,8 @@ both_relays_waiting() {
 }
 
 queue_ready_count() {
-  mq -f tsv list queues name messages_ready | tr -d '\r' | awk -v name="$1" '$1==name { print $2 }'
+  docker exec -u rabbitmq "$broker" rabbitmqctl -q list_queues name messages_ready |
+    tr -d '\r' | awk -v name="$1" '$1==name { print $2 }'
 }
 
 run_dual_relay() {
@@ -78,7 +79,7 @@ run_dual_relay() {
   event=$(sql "SELECT event_id FROM lf_outbox")
   [[ "$event" =~ ^[A-Za-z0-9-]+$ ]]
   sql "START TRANSACTION; SELECT id FROM lf_outbox WHERE event_id='$event' FOR UPDATE;
-    SELECT GET_LOCK('fixture_confirm_before_mark', 1); SELECT SLEEP(120)" > "$output/hold.txt" &
+    SELECT GET_LOCK('fixture_confirm_before_mark', 1); SELECT SLEEP(120)" > "$output/hold.txt" 2> "$output/hold-error.txt" &
   lock_pid=$!
   lock_ready() { [[ $(sql "SELECT IS_USED_LOCK('fixture_confirm_before_mark')") =~ ^[0-9]+$ ]]; }
   wait_for 10 lock_ready
@@ -93,7 +94,8 @@ run_dual_relay() {
   relay_waiters | tee "$output/confirmed-waiters.tsv"
   relay_a_session=$(awk '$1=="linkforge" {print $2}' "$output/confirmed-waiters.tsv")
   [[ "$relay_a_session" =~ ^[0-9]+$ ]]
-  [[ $(queue_ready_count linkforge.fixture.confirm) == 2 ]]
+  confirmed_copies() { [[ $(queue_ready_count linkforge.fixture.confirm) == 2 ]]; }
+  wait_for 12 confirmed_copies
   echo "both instances confirmed event=$event, two routed copies, status still PENDING"
 
   started=$SECONDS
