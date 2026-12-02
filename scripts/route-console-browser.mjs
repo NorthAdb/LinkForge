@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
@@ -28,6 +28,29 @@ async function textContains(selector, fragment) {
     [selector, fragment]);
 }
 
+async function signIn(consolePage) {
+  await consolePage.goto('/');
+  await consolePage.locator('#tenant').fill('demo');
+  await consolePage.locator('#user').fill('admin');
+  await consolePage.locator('#pass').fill(password);
+  const response = consolePage.waitForResponse(resp =>
+    new URL(resp.url()).pathname === '/api/auth/login' && resp.request().method() === 'POST');
+  await consolePage.getByRole('button', { name: '登录', exact: true }).click();
+  const login = await response;
+  assert.equal(login.status(), 200);
+  await consolePage.locator('#mainCard').waitFor();
+  return { Authorization: 'Bearer ' + (await login.json()).data.token };
+}
+
+async function verifyDownload(consolePage, button, suffix, path) {
+  const captured = consolePage.waitForEvent('download');
+  await button.click();
+  const download = await captured;
+  assert.equal(await download.failure(), null);
+  assert(download.suggestedFilename().endsWith(suffix));
+  await download.saveAs(path);
+}
+
 async function visit() {
   const response = await page.request.get('/r/' + code, {
     maxRedirects: 0,
@@ -43,12 +66,7 @@ async function preview(at) {
 }
 
 try {
-  await page.goto('/');
-  await page.locator('#tenant').fill('demo');
-  await page.locator('#user').fill('admin');
-  await page.locator('#pass').fill(password);
-  await page.getByRole('button', { name: '登录', exact: true }).click();
-  await page.locator('#mainCard').waitFor();
+  const headers = await signIn(page);
 
   await page.locator('#url').fill(defaultLocation);
   await page.locator('#customCode').fill(code);
@@ -123,12 +141,16 @@ try {
   const publishedVariant = publishedLocation.at(-1);
   console.log('PASS real PATCH and published preview v2');
 
-  const login = await page.request.post('/api/auth/login', {
-    data: { tenantName: 'demo', username: 'admin', password }
-  });
-  assert.equal(login.status(), 200);
-  const headers = { Authorization: 'Bearer ' + (await login.json()).data.token };
-  assert.equal((await page.request.post(detailPath + '/disable', { headers })).status(), 200);
+  const secondOperator = await browser.newPage({ baseURL });
+  try {
+    await signIn(secondOperator);
+    const disabled = secondOperator.waitForResponse(response => response.url().endsWith(detailPath + '/disable'));
+    await secondOperator.locator('#rows tr').filter({ hasText: code })
+      .getByRole('button', { name: '禁用', exact: true }).click();
+    assert.equal((await disabled).status(), 200);
+  } finally {
+    await secondOperator.close();
+  }
   await edit.locator('.v-weight').first().fill('2');
   await page.getByRole('button', { name: '保存修改（PATCH）', exact: true }).click();
   await textContains('#editMsg', '短链已更新到版本 3');
@@ -180,6 +202,73 @@ try {
   await page.locator('#versionClickReport').scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'target/browser/route-version-report.png', fullPage: true });
   console.log('PASS console report v1, v2/' + publishedVariant + ' and v5 each contain one visit');
+  await page.locator('#clicksSize').selectOption('20');
+  await page.waitForFunction(() => document.querySelector('#clicksBody tbody')?.rows.length === 3);
+  await page.waitForFunction(() => {
+    const image = document.querySelector('#qrImg');
+    return image.complete && image.naturalWidth > 0;
+  });
+  await verifyDownload(page, page.getByRole('button', { name: '下载 PNG', exact: true }),
+    '.png', 'target/browser/downloaded-qr.png');
+  await page.locator('#shareTtl').fill('120');
+  await page.getByRole('button', { name: '获取分享链', exact: true }).click();
+  const share = page.locator('#shareOnce .secret-text');
+  await share.waitFor();
+  const shareUrl = new URL(await share.innerText());
+  const shareResponse = await page.request.get(shareUrl.pathname + shareUrl.search, { maxRedirects: 0 });
+  assert.equal(shareResponse.status(), 200);
+  assert.match(shareResponse.headers()['content-type'], /^image\/png/);
+
+  await page.locator('#detailOverlay').getByRole('button', { name: '关闭', exact: true }).click();
+  await verifyDownload(page, page.getByRole('button', { name: '导出 CSV', exact: true }),
+    '.csv', 'target/browser/downloaded-links.csv');
+  assert((await readFile('target/browser/downloaded-links.csv', 'utf8')).includes(code));
+  await page.locator('#filterKeyword').fill(code);
+  await linkRow.getByRole('button', { name: '设密码', exact: true }).click();
+  await page.locator('#pwInput').fill('fixture-gate-123');
+  await page.locator('#pwOverlay').getByRole('button', { name: '提交', exact: true }).click();
+  await textContains('#listMsg', '已设置访问密码');
+
+  const visitor = await browser.newPage({ baseURL });
+  try {
+    await visitor.route('https://example.com/**', route => route.fulfill({ body: 'fixture destination' }));
+    const gate = await visitor.goto('/r/' + code);
+    assert.equal(gate.status(), 200);
+    const unlock = visitor.getByRole('button', { name: /解锁/ });
+    const gateInput = visitor.locator('input[name=password]');
+    await gateInput.fill('fixture-wrong');
+    const denied = visitor.waitForResponse(response =>
+      response.url().endsWith('/r/' + code + '/unlock') && response.request().method() === 'POST');
+    await unlock.click();
+    assert.equal((await denied).status(), 401);
+    await visitor.getByText('密码错误 / Wrong password', { exact: true }).waitFor();
+    await gateInput.fill('fixture-gate-123');
+    const allowed = visitor.waitForResponse(response =>
+      response.url().endsWith('/r/' + code + '/unlock') && response.request().method() === 'POST');
+    const redirected = visitor.waitForResponse(response => response.url().endsWith('/r/' + code)
+      && response.request().method() === 'GET' && response.status() === 302);
+    await unlock.click();
+    assert.equal((await allowed).status(), 303);
+    assert.equal((await redirected).headers().location, defaultLocation);
+  } finally {
+    await visitor.close();
+  }
+  await linkRow.getByRole('button', { name: '清密码', exact: true }).click();
+  await page.getByRole('button', { name: '确认清除', exact: true }).click();
+  await textContains('#listMsg', '已清除访问密码');
+  assert.equal(await visit(), defaultLocation);
+  console.log('PASS browser downloads, share image and visitor password workflow');
+
+  page.once('dialog', dialog => dialog.accept());
+  const deleted = page.waitForResponse(response =>
+    response.url().endsWith(detailPath) && response.request().method() === 'DELETE');
+  await linkRow.getByRole('button', { name: '删除', exact: true }).click();
+  assert.equal((await deleted).status(), 200);
+  await linkRow.waitFor({ state: 'detached' });
+  assert.equal((await page.request.get('/r/' + code, { maxRedirects: 0 })).status(), 404);
+  await page.getByRole('button', { name: '退出', exact: true }).click();
+  await page.locator('#authCard').waitFor();
+  console.log('PASS delete and sign out');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   await mkdir('target/browser', { recursive: true });
