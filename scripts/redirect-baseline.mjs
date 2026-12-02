@@ -55,7 +55,7 @@ if (action === 'create') {
   });
   assert.equal(response.status, 200);
   console.log((await response.text()).split('\n')
-    .filter(line => line.startsWith('linkforge_outbox_sent_total')).join('\n'));
+    .filter(line => line.startsWith(code ?? 'linkforge_outbox_sent_total')).join('\n'));
 } else {
   assert.equal(action, 'load');
   assert.ok(['GET', 'HEAD'].includes(method));

@@ -4,13 +4,14 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
-jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console]}
+jar=${1:?Usage: bash scripts/redirect-baseline.sh /absolute/path/to/linkforge.jar COMMIT [dev|prod|prod-smoke|console|reconcile]}
 commit=${2:?Record the source commit}
 profile=${3:-dev}
 mode=benchmark
 case "$profile" in
   prod-smoke) mode=smoke; profile=prod ;;
   console) mode=console; profile=dev ;;
+  reconcile) mode=reconcile; profile=dev ;;
 esac
 [[ -f "$jar" && "$profile" =~ ^(dev|prod)$ ]]
 if command -v cygpath >/dev/null; then jar=$(cygpath -aw "$jar"); fi
@@ -74,12 +75,16 @@ docker image inspect --format '{{.RepoTags}} {{.Id}}' "$java_image" "$node_image
 docker run --rm "$java_image" java -version
 
 start_app() {
-  local jwt=() ports=()
+  local jwt=() ports=() fixture=()
+  if [[ "$mode" == reconcile ]]; then
+    fixture=(-e LINKFORGE_WEBHOOK_SECRET_KEY=bGlua2ZvcmdlLWl0LXdlYmhvb2stbWFzdGVyLWtleSE=
+      -e LINKFORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS=true -e LINKFORGE_WEBHOOK_RELAY_ENABLED=false)
+  fi
   if [[ "$mode" == console ]]; then ports=(-p 127.0.0.1::8080); fi
   if [[ "${2:-}" != missing-jwt ]]; then
     jwt=(-e JWT_SECRET=linkforge-isolated-benchmark-signing-key-only)
   fi
-  docker create "${ports[@]}" --name "$app" --network "$stack" --network-alias app --cpus 2 --memory 1g \
+  docker create "${ports[@]}" "${fixture[@]}" --name "$app" --network "$stack" --network-alias app --cpus 2 --memory 1g \
     -e SPRING_PROFILES_ACTIVE="$profile" -e TZ=Asia/Shanghai \
     -e 'SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/linkforge?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai' \
     -e SPRING_DATASOURCE_USERNAME=linkforge -e SPRING_DATASOURCE_PASSWORD="$password" \
@@ -136,6 +141,16 @@ assert_sql() {
   fi
 }
 
+remove_click_binding() {
+  mq delete binding source=linkforge.click.exchange destination_type=queue \
+    destination=linkforge.click.queue properties_key=click.recorded
+}
+restore_click_binding() {
+  mq declare binding source=linkforge.click.exchange destination_type=queue \
+    destination=linkforge.click.queue routing_key=click.recorded
+}
+dlq_ready() { [[ "$(mq -f tsv list queues name messages | tr -d '\r' | awk '$1=="linkforge.click.dlq" {print $2}')" == 1 ]]; }
+
 prod_smoke() {
   start_app false missing-jwt
   [[ "$(docker wait "$app")" != 0 ]]
@@ -145,15 +160,13 @@ prod_smoke() {
   docker logs "$app" 2>&1 | grep -F 'profile is active: "prod"'
 
   code=$(driver create)
-  mq delete binding source=linkforge.click.exchange destination_type=queue \
-    destination=linkforge.click.queue properties_key=click.recorded
+  remove_click_binding
   driver load "$code" GET 1 1
   wait_for 60 assert_sql "SELECT COUNT(*) FROM lf_outbox WHERE status='PENDING' AND attempts>0 AND sent_at IS NULL" 1
   assert_sql "SELECT COUNT(*) FROM lf_consumed_event" 0
   docker logs "$app" 2>&1 | grep -F '312 NO_ROUTE' | head -1
   sql "SELECT event_id,status,attempts,sent_at FROM lf_outbox"
-  mq declare binding source=linkforge.click.exchange destination_type=queue \
-    destination=linkforge.click.queue routing_key=click.recorded
+  restore_click_binding
   wait_for 60 consumed 1
   wait_for 60 assert_sql "SELECT COUNT(*) FROM lf_outbox WHERE status='SENT' AND sent_at IS NOT NULL" 1
   sql "SELECT event_id,status,attempts,sent_at FROM lf_outbox"
@@ -179,7 +192,6 @@ prod_smoke() {
   # fails on the click-log NOT NULL constraint. This exercises the listener's
   # requeue policy rather than the converter's unconditional fatal rejection.
   publish "{\"eventId\":\"prod-missing-link-id\",\"tenantId\":$tenant_id,\"code\":\"$code\",\"clickedAt\":\"$time\"}"
-  dlq_ready() { [[ "$(mq -f tsv list queues name messages | tr -d '\r' | awk '$1=="linkforge.click.dlq" {print $2}')" == 1 ]]; }
   wait_for 60 dlq_ready
   echo "consumer rejection reached DLQ once"
   assert_sql "SELECT COUNT(*) FROM lf_consumed_event" 6
@@ -191,6 +203,11 @@ prod_smoke() {
 }
 
 if [[ "$mode" == smoke ]]; then prod_smoke; exit; fi
+if [[ "$mode" == reconcile ]]; then
+  source scripts/click-reconciliation-drill.sh
+  run_click_reconciliation
+  exit
+fi
 if [[ "$mode" == console ]]; then
   start_app true
   BROWSER_BASE_URL="http://$(docker port "$app" 8080/tcp)" \
