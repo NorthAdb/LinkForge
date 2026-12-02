@@ -435,6 +435,7 @@
               <option value="90">近 90 天</option>
             </select>
           </label>
+          <button class="ghost sm" onclick="refreshStatsAndClicks()">刷新统计和明细</button>
         </div>
         <div id="statsBody"></div>
         <div class="msg" id="statsMsg"></div>
@@ -1315,6 +1316,10 @@ function renderVersionClicks(response) {
       : '<div class="stats-line">暂无点击</div>') + '</div>';
 }
 function onDaysChange() { state.days = Number($('daysSel').value) || 7; loadStats(); }
+function refreshStatsAndClicks() {
+  loadStats();
+  loadClicks(1);
+}
 
 async function loadClicks(p) {
   const st = state.detail;

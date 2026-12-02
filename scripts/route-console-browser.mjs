@@ -195,15 +195,15 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   await page.locator('#daysSel').selectOption('30');
+  await page.getByRole('button', { name: '刷新统计和明细', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#clicksBody tbody')?.rows.length === 3);
   const rows = page.locator('#versionClickReport tbody tr');
   await rows.first().waitFor();
   const observedRows = await rows.evaluateAll(items => items.map(row => Array.from(row.cells, cell => cell.textContent)));
   assert.deepEqual(observedRows.sort(), expectedRows);
   await page.locator('#versionClickReport').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: 'target/browser/route-version-report.png', fullPage: true });
+  await page.locator('#detailOverlay .dialog').screenshot({ path: 'target/browser/route-version-report.png' });
   console.log('PASS console report v1, v2/' + publishedVariant + ' and v5 each contain one visit');
-  await page.locator('#clicksSize').selectOption('20');
-  await page.waitForFunction(() => document.querySelector('#clicksBody tbody')?.rows.length === 3);
   await page.waitForFunction(() => {
     const image = document.querySelector('#qrImg');
     return image.complete && image.naturalWidth > 0;
