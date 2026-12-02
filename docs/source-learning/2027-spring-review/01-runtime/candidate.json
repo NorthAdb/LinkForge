@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "LinkForge 运行架构",
+    "subtitle": "一个 Spring Boot 应用提供短链跳转、租户管理 API 和后台任务。",
+    "locale": "zh-CN",
+    "output": "docs/source-learning/2027-spring-review/01-runtime/01-runtime.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/NorthAdb/LinkForge.git",
+      "revision": "03939fab2004f242bc6469ad2c6c2ec6cd29681f",
+      "provider": "github"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "visitor",
+      "type": "external",
+      "label": "访问者",
+      "sublabel": "打开或探测短链",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/controller/RedirectController.java",
+          "line": 36,
+          "end_line": 48
+        }
+      ]
+    },
+    {
+      "id": "operator",
+      "type": "frontend",
+      "label": "控制台与 API 客户端",
+      "sublabel": "同源页面或直接调用 API",
+      "sources": [
+        {
+          "path": "src/main/resources/static/index.html",
+          "line": 508,
+          "end_line": 532
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/controller/ShortLinkController.java",
+          "line": 36,
+          "end_line": 55
+        }
+      ]
+    },
+    {
+      "id": "redirect",
+      "type": "backend",
+      "label": "公开跳转",
+      "sublabel": "限流、门禁与分流",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/controller/RedirectController.java",
+          "line": 36,
+          "end_line": 48
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1061,
+          "end_line": 1086
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1142,
+          "end_line": 1171
+        }
+      ]
+    },
+    {
+      "id": "manage",
+      "type": "backend",
+      "label": "租户管理 API",
+      "sublabel": "认证、短链管理与报表",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/security/SecurityConfig.java",
+          "line": 34,
+          "end_line": 68
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/controller/ShortLinkController.java",
+          "line": 36,
+          "end_line": 55
+        },
+        {
+          "path": "src/main/java/com/linkforge/stats/controller/StatsController.java",
+          "line": 36,
+          "end_line": 59
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "后台任务",
+      "sublabel": "Outbox、消费与 Webhook",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/stats/service/ClickOutboxRelay.java",
+          "line": 37,
+          "end_line": 64
+        },
+        {
+          "path": "src/main/java/com/linkforge/stats/service/ClickStatsService.java",
+          "line": 92,
+          "end_line": 138
+        },
+        {
+          "path": "src/main/java/com/linkforge/webhook/service/WebhookDeliveryRelay.java",
+          "line": 88,
+          "end_line": 132
+        }
+      ]
+    },
+    {
+      "id": "mysql",
+      "type": "database",
+      "label": "MySQL",
+      "sublabel": "源数据、点击与投递状态",
+      "sources": [
+        {
+          "path": "src/main/resources/db/migration/V1__baseline_schema.sql",
+          "line": 28,
+          "end_line": 73
+        },
+        {
+          "path": "src/main/resources/db/migration/V2__outbox.sql",
+          "line": 5,
+          "end_line": 15
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis",
+      "sublabel": "URL、限流和跨实例通知",
+      "sources": [
+        {
+          "path": "src/main/resources/application.yml",
+          "line": 123,
+          "end_line": 155
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1444,
+          "end_line": 1466
+        }
+      ]
+    },
+    {
+      "id": "rabbit",
+      "type": "messagebus",
+      "label": "RabbitMQ",
+      "sublabel": "点击事件与死信队列",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/config/RabbitMqConfig.java",
+          "line": 25,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "id": "endpoint",
+      "type": "external",
+      "label": "租户接收端",
+      "sublabel": "接收签名 Webhook",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/webhook/service/WebhookDeliveryRelay.java",
+          "line": 88,
+          "end_line": 132
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "visitor-redirect",
+      "from": "visitor",
+      "to": "redirect",
+      "label": "GET / HEAD",
+      "variant": "emphasis"
+    },
+    {
+      "id": "operator-manage",
+      "from": "operator",
+      "to": "manage",
+      "label": "管理与查询",
+      "variant": "emphasis"
+    },
+    {
+      "id": "redirect-redis",
+      "from": "redirect",
+      "to": "redis",
+      "label": "限流与 URL"
+    },
+    {
+      "id": "redirect-mysql",
+      "from": "redirect",
+      "to": "mysql",
+      "label": "查链并写点击"
+    },
+    {
+      "id": "manage-mysql",
+      "from": "manage",
+      "to": "mysql",
+      "label": "读写租户数据"
+    },
+    {
+      "id": "manage-redis",
+      "from": "manage",
+      "to": "redis",
+      "label": "缓存与失效"
+    },
+    {
+      "id": "worker-mysql",
+      "from": "worker",
+      "to": "mysql",
+      "label": "扫描与聚合"
+    },
+    {
+      "id": "worker-rabbit",
+      "from": "worker",
+      "to": "rabbit",
+      "label": "存转点击事件"
+    },
+    {
+      "id": "worker-endpoint",
+      "from": "worker",
+      "to": "endpoint",
+      "label": "签名 HTTP"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "进程边界",
+      "items": [
+        "跳转、管理、调度和 RabbitMQ Listener 在同一个 Java 应用内运行。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "三种基础设施",
+      "items": [
+        "MySQL 保存权威业务记录和待投递事件。Redis 提供缓存、限流及广播。RabbitMQ 承接异步统计。"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "部署入口",
+      "items": [
+        "默认本地 Compose 提供依赖。应用由宿主机启动，观测容器按需启用。"
+      ]
+    }
+  ]
+}

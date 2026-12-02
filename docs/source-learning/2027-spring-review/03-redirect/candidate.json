@@ -1,0 +1,230 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "GET /r/{code} 跳转热路径",
+    "subtitle": "缓存命中路径仍读取主表，门禁放行后还会查询变体。",
+    "locale": "zh-CN",
+    "output": "docs/source-learning/2027-spring-review/03-redirect/03-redirect.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/NorthAdb/LinkForge.git",
+      "revision": "03939fab2004f242bc6469ad2c6c2ec6cd29681f",
+      "provider": "github"
+    },
+    "viewBox": [
+      1010,
+      650
+    ]
+  },
+  "participants": [
+    {
+      "id": "visitor",
+      "type": "external",
+      "label": "访问者",
+      "sublabel": "浏览器或探测客户端",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/controller/RedirectController.java",
+          "line": 36,
+          "end_line": 48
+        }
+      ]
+    },
+    {
+      "id": "app",
+      "type": "backend",
+      "label": "跳转服务",
+      "sublabel": "Controller + Service",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1061,
+          "end_line": 1086
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1105,
+          "end_line": 1155
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1165,
+          "end_line": 1194
+        }
+      ]
+    },
+    {
+      "id": "l1",
+      "type": "database",
+      "label": "进程内 L1",
+      "sublabel": "Caffeine，保存 URL",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/support/UrlLocalCache.java",
+          "line": 15,
+          "end_line": 35
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1088,
+          "end_line": 1095
+        }
+      ]
+    },
+    {
+      "id": "l2",
+      "type": "database",
+      "label": "Redis",
+      "sublabel": "限流、负缓存、L2",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1061,
+          "end_line": 1086
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1093,
+          "end_line": 1103
+        }
+      ]
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "MySQL",
+      "sublabel": "短链主表、变体、点击",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/support/ShortLinkRowLoader.java",
+          "line": 18,
+          "end_line": 22
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/mapper/LinkVariantMapper.java",
+          "line": 1,
+          "end_line": 16
+        },
+        {
+          "path": "src/main/java/com/linkforge/stats/service/ClickRecordService.java",
+          "line": 40,
+          "end_line": 75
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "visitor",
+      "to": "app",
+      "label": "GET 或 HEAD",
+      "variant": "emphasis",
+      "y": 164
+    },
+    {
+      "id": "step-2",
+      "from": "app",
+      "to": "l2",
+      "label": "IP 滑动窗口限流",
+      "variant": "security",
+      "y": 192
+    },
+    {
+      "id": "step-4",
+      "from": "app",
+      "to": "l2",
+      "label": "Bloom 放行后查负缓存",
+      "variant": "default",
+      "y": 220
+    },
+    {
+      "id": "step-5",
+      "from": "app",
+      "to": "l1",
+      "label": "读取 URL",
+      "variant": "default",
+      "y": 248
+    },
+    {
+      "id": "step-6",
+      "from": "app",
+      "to": "l2",
+      "label": "L1 未命中才读 L2",
+      "variant": "default",
+      "y": 276
+    },
+    {
+      "id": "step-7",
+      "from": "app",
+      "to": "db",
+      "label": "读主表 · URL 命中也执行",
+      "variant": "emphasis",
+      "y": 304
+    },
+    {
+      "id": "step-8",
+      "from": "db",
+      "to": "app",
+      "label": "记录或不存在",
+      "variant": "return",
+      "y": 332
+    },
+    {
+      "id": "step-10",
+      "from": "app",
+      "to": "db",
+      "label": "状态与门禁通过后查询变体",
+      "variant": "emphasis",
+      "y": 360
+    },
+    {
+      "id": "step-11",
+      "from": "db",
+      "to": "app",
+      "label": "规则列表，可能为空",
+      "variant": "return",
+      "y": 388
+    },
+    {
+      "id": "step-12",
+      "from": "app",
+      "to": "db",
+      "label": "合格 GET 同步记点击",
+      "variant": "default",
+      "y": 416
+    },
+    {
+      "id": "step-13",
+      "from": "app",
+      "to": "visitor",
+      "label": "302 Location",
+      "variant": "return",
+      "y": 444
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "提前结束",
+      "items": [
+        "IP 限流后检查进程内 Bloom，再查负缓存。Bloom 或负缓存可在主表查询前返回 404。主表返回后检查状态、有效期、密码和目标策略。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "缓存命中口径",
+      "items": [
+        "SingleFlight 只合并同进程同时进行的主记录查询。通过门禁后，变体查询仍逐请求执行。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "记录与响应",
+      "items": [
+        "HEAD 和识别为预取的点击跳过统计写入。合格 GET 的点击事务结束后响应，写失败允许继续返回 302。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,212 @@
+diff --git a/src/test/java/com/linkforge/AbstractIntegrationTest.java b/src/test/java/com/linkforge/AbstractIntegrationTest.java
+--- a/src/test/java/com/linkforge/AbstractIntegrationTest.java
++++ b/src/test/java/com/linkforge/AbstractIntegrationTest.java
+@@ -32,6 +32,7 @@
+ 
+     protected static final MySQLContainer<?> MYSQL = new MySQLContainer<>(DockerImageName.parse("mysql:8.0"))
+             .withDatabaseName("linkforge")
++            .withTmpFs(java.util.Map.of("/var/lib/mysql", "rw,size=512m"))
+             .withUsername("linkforge")
+             .withPassword("linkforge_pass")
+             .withUrlParam("allowPublicKeyRetrieval", "true")
+diff --git a/src/test/java/com/linkforge/link/service/RoundThreeBusinessProbeTest.java b/src/test/java/com/linkforge/link/service/RoundThreeBusinessProbeTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/com/linkforge/link/service/RoundThreeBusinessProbeTest.java
+@@ -0,0 +1,77 @@
++package com.linkforge.link.service;
++
++import com.linkforge.AbstractIntegrationTest;
++import com.linkforge.stats.mq.ClickEvent;
++import com.linkforge.stats.service.ClickStatsService;
++import com.fasterxml.jackson.databind.JsonNode;
++import org.junit.jupiter.api.Test;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.test.context.SpringBootTest;
++import org.springframework.boot.test.mock.mockito.SpyBean;
++import org.springframework.jdbc.core.JdbcTemplate;
++import org.springframework.test.context.ActiveProfiles;
++import java.time.LocalDateTime;
++import java.util.*;
++import java.util.concurrent.*;
++import java.util.concurrent.atomic.AtomicBoolean;
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.*;
++
++@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
++@ActiveProfiles("test")
++class RoundThreeBusinessProbeTest extends AbstractIntegrationTest {
++    @SpyBean ShortLinkService links;
++    @Autowired ClickStatsService stats;
++    @Autowired JdbcTemplate jdbc;
++
++    @Test void titleAfterDisable() throws Exception {
++        String token = registerForToken();
++        String code = createLink(token, "https://example.com/three");
++        var before = new CountDownLatch(1);
++        var resume = new CountDownLatch(1);
++        var pauseFirst = new AtomicBoolean(true);
++        doAnswer(call -> {
++            Object row = call.callRealMethod();
++            if (pauseFirst.getAndSet(false)) {
++                before.countDown();
++                if (!resume.await(20, TimeUnit.SECONDS)) throw new AssertionError("late resume");
++            }
++            return row;
++        }).when(links).getOwnedLink(code);
++        var worker = Executors.newSingleThreadExecutor();
++        try {
++            var late = worker.submit(() -> patchJson("/api/links/" + code, "{\"title\":\"updated\"}", token));
++            assertTrue(before.await(20, TimeUnit.SECONDS));
++            var disabled = postJson("/api/links/" + code + "/disable", "{}", token);
++            assertEquals(200, disabled.getStatusCode().value());
++            assertEquals(0, jdbc.queryForObject("SELECT status FROM lf_short_link WHERE code=?", Integer.class, code));
++            resume.countDown();
++            assertEquals(200, late.get(20, TimeUnit.SECONDS).getStatusCode().value());
++            assertEquals(1, jdbc.queryForObject("SELECT status FROM lf_short_link WHERE code=?", Integer.class, code));
++            assertEquals(302, get("/r/" + code, null).getStatusCode().value());
++            System.out.println("HTTP disable=200 status=0; delayed HTTP title PATCH=200 status=1; visitor GET=302");
++        } finally { resume.countDown(); worker.shutdownNow(); }
++    }
++
++    @Test void variantBuckets() throws Exception {
++        String token = registerForToken();
++        String json = om.writeValueAsString(Map.of("originalUrl", "https://example.com/base",
++                "variants", List.of(Map.of("key","A","url","https://example.com/1","weight",1),
++                                    Map.of("key","a","url","https://example.com/2","weight",1))));
++        var create = postJson("/api/links", json, token);
++        assertEquals(200, create.getStatusCode().value(), create.getBody());
++        String code = body(create).path("data").path("code").asText();
++        Long id = jdbc.queryForObject("SELECT id FROM lf_short_link WHERE code=?",Long.class,code);
++        Long tenant = jdbc.queryForObject("SELECT tenant_id FROM lf_short_link WHERE code=?",Long.class,code);
++        for(String key: List.of("A","A","a","a","a")) {
++            assertTrue(stats.consume(new ClickEvent(UUID.randomUUID().toString(),tenant,id,code,null,
++                    "127.0.0.1","example",null,LocalDateTime.now(),key)));
++        }
++        var report = body(get("/api/links/"+code+"/stats/ab-report",token)).path("data");
++        var observed = new TreeMap<String,Long>();
++        for (JsonNode v : report.path("variants")) observed.put(v.path("key").asText(),v.path("observed").asLong());
++        assertEquals(Map.of("A",5L,"a",0L),observed);
++        assertEquals(5,report.path("totalClicks").asInt());
++        System.out.println("Injected unique events {A=2, a=3}; report " + observed + "; total=5");
++    }
++}
+diff --git a/src/test/java/com/linkforge/observability/RoundThreeProbeTest.java b/src/test/java/com/linkforge/observability/RoundThreeProbeTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/com/linkforge/observability/RoundThreeProbeTest.java
+@@ -0,0 +1,48 @@
++package com.linkforge.observability;
++
++import com.fasterxml.jackson.databind.ObjectMapper;
++import com.linkforge.config.LinkForgeProperties;
++import com.linkforge.stats.entity.Outbox;
++import com.linkforge.stats.mapper.OutboxMapper;
++import com.linkforge.stats.mq.ClickEventPublisher;
++import com.linkforge.stats.service.ClickOutboxRelay;
++import io.micrometer.core.instrument.Counter;
++import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
++import org.junit.jupiter.api.Test;
++import java.util.List;
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.mockito.Mockito.*;
++
++class RoundThreeProbeTest {
++    @Test void lateRelayStillIncrementsSent() {
++        OutboxMapper mapper = mock(OutboxMapper.class);
++        ClickEventPublisher publisher = mock(ClickEventPublisher.class);
++        Outbox row = new Outbox();
++        row.setId(1L);
++        row.setAttempts(0);
++        row.setPayload("{\"eventId\":\"example\"}");
++        LinkForgeProperties properties = new LinkForgeProperties();
++        properties.getMq().setAsyncClickEnabled(true);
++        when(mapper.selectPendingBatch(anyInt())).thenReturn(List.of(row));
++        when(mapper.markSent(1L)).thenReturn(0);
++        { SimpleMeterRegistry registry = new SimpleMeterRegistry();
++            new ClickOutboxRelay(mapper, publisher, new ObjectMapper(), properties, registry).relay();
++            verify(publisher).publish(any());
++            verify(mapper).markSent(1L);
++            assertEquals(1.0, registry.get("linkforge.outbox.sent").counter().count());
++            System.out.println("CAS rows=0, sent counter=1");
++        }
++    }
++
++    @Test void routeLabelsInActualFilter() {
++        { SimpleMeterRegistry registry = new SimpleMeterRegistry();
++            registry.config().meterFilter(new HttpUriTagAllowList().httpUriTagFilter());
++            for (String uri : List.of("/r/{code}", "/api/links/{code}/stats/ab-report", "/api/links/import", "/api/tenant/members")) {
++                var meter = Counter.builder("http.server.requests").tag("uri", uri).register(registry);
++                String label = meter.getId().getTag("uri");
++                assertEquals(uri.equals("/r/{code}") ? uri : "UNKNOWN", label);
++                System.out.println(uri + " => " + label);
++            }
++        }
++    }
++}
+diff --git a/src/test/java/com/linkforge/stats/mq/RoundThreeReturnProbeTest.java b/src/test/java/com/linkforge/stats/mq/RoundThreeReturnProbeTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/com/linkforge/stats/mq/RoundThreeReturnProbeTest.java
+@@ -0,0 +1,61 @@
++package com.linkforge.stats.mq;
++
++import com.fasterxml.jackson.databind.ObjectMapper;
++import com.linkforge.config.RabbitMqConfig;
++import org.junit.jupiter.api.Test;
++import org.springframework.amqp.core.*;
++import org.springframework.amqp.rabbit.connection.*;
++import org.springframework.amqp.rabbit.core.*;
++import org.testcontainers.containers.RabbitMQContainer;
++import org.testcontainers.utility.DockerImageName;
++import java.util.concurrent.atomic.AtomicReference;
++import static org.junit.jupiter.api.Assertions.*;
++
++class RoundThreeReturnProbeTest {
++    static class ObservedTemplate extends RabbitTemplate {
++        final AtomicReference<ReturnedMessage> observed = new AtomicReference<>();
++        ObservedTemplate(CachingConnectionFactory cf) { super(cf); }
++        @Override public void setReturnsCallback(ReturnsCallback cb) {
++            super.setReturnsCallback(r -> { observed.set(r); cb.returnedMessage(r); });
++        }
++    }
++
++    @Test void exerciseRealPublisherWithoutBinding() {
++        try (var broker = new RabbitMQContainer(DockerImageName.parse("rabbitmq:3.13-management-alpine"))) {
++            broker.start();
++            var cf = new CachingConnectionFactory(broker.getHost(), broker.getAmqpPort());
++            cf.setUsername(broker.getAdminUsername());
++            cf.setPassword(broker.getAdminPassword());
++            cf.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
++            cf.setPublisherReturns(true);
++            try {
++                var template = new ObservedTemplate(cf);
++                template.setMandatory(true);
++                template.setMessageConverter(new RabbitMqConfig().jacksonMessageConverter(new ObjectMapper()));
++                var publisher = new RabbitClickEventPublisher(template);
++                publisher.trackReturns();
++                var admin = new RabbitAdmin(cf);
++                var exchange = new RabbitMqConfig().clickExchange();
++                admin.declareExchange(exchange);
++                var event = new ClickEvent();
++                event.setEventId("probe-unrouted");
++                publisher.publish(event);
++                ReturnedMessage returned = template.observed.get();
++                assertNotNull(returned);
++                assertEquals(312, returned.getReplyCode());
++                assertNull(returned.getMessage().getMessageProperties().getCorrelationId());
++                System.out.println("Unbound: publish returned normally; Rabbit reply=" + returned.getReplyCode() + " " + returned.getReplyText() + "; AMQP correlationId=null");
++                var queue = new Queue("round-three-probe", false);
++                admin.declareQueue(queue);
++                admin.declareBinding(BindingBuilder.bind(queue).to(exchange).with(RabbitMqConfig.CLICK_ROUTING_KEY));
++                template.observed.set(null);
++                event.setEventId("probe-routed");
++                publisher.publish(event);
++                var message = template.receive(queue.getName(), 1000);
++                assertNotNull(message);
++                assertNull(template.observed.get());
++                System.out.println("Bound control: queue received one message; no return");
++            } finally { cf.destroy(); }
++        }
++    }
++}

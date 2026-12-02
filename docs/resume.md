@@ -6,7 +6,19 @@
 >
 > **数字纪律**：测试只报 **508 = 226 UT + 280 IT + 2 tz**（surefire 226 + failsafe 280 + `webhook-tz-it` 独立 fork 2）。Flyway **V1–V15**。压测只引用 [`docs/bench.md`](bench.md) 的 **Windows 历史窗**（2026-10-24，`df904f8`，固定窗口限流时期），**不是 3.0.0 的成绩，也不是 Linux 性能；B10 仍未跑**，本文不发明新 QPS。不写未实测的词（令牌桶 / 漏桶 / 万级 QPS）。**不做 Geo**。每条 bullet 都能指到测试、`scripts/fault-drill.sh` 或指标。
 
-## 项目栏（可直接贴进简历）
+## 2027 春招投递短版
+
+已选定 4–6 周开发路线。T11 对应四周现场案例，T15 对应完整作品；后续依据验收记录填写个人成果。[项目开发任务书](source-learning/2027-spring-review/development-plan.md)
+
+**LinkForge｜多租户短链投放与点击分析**　Java / Spring Boot / MySQL / Redis / RabbitMQ
+
+- **项目栏可用。** 支持团队管理短链、按设备和时间筛选目标并加权跳转。符合统计条件的访问可在同一事务写入点击明细和 Outbox，消费端按事件 ID 去重并更新日汇总、分组统计。
+- **亲自复现并能演示后可用。** “定位短链并发更新问题，用两个受控 HTTP 请求复现编辑标题覆盖停用状态；以数据库状态和访客实际 302 响应验证影响。”面试可从一个具体用户操作讲到整实体回写和缓存生效边界。
+- **主案例交付后再替换为成果句。** “为投放规则实现带版本的并发发布与只读预览，覆盖跨午夜匹配、候选回退和编辑冲突；在双实例下测量停用生效时间。”填入本人提交号、测试记录和实测时间后再投递。侧重数据平台时，改写为本人完成的退回重试、唯一消费和分桶对账结果。
+
+项目原有能力、历史测试数和个人工作量分别说明。投递时选项目描述加两条本人可举证的工作即可。[定稿与优先级](source-learning/2027-spring-review/decision-report.md) · [实验和提交实例](source-learning/2027-spring-review/round-3.md)
+
+## v3.0.0 冻结版素材库
 
 **LinkForge｜多租户短链与点击分析** · 个人项目 · 自研骨架（不是开源短链换皮）
 
@@ -30,7 +42,7 @@
 
 - **跳转读路径五层**：限流 → Bloom（从未出现过的码直接 404，不碰缓存和库）→ 空值缓存 → Caffeine L1 + Redis L2 → 同码并发 **singleflight**（领头读库、跟车共享、等待超时后退化成自己读）。坚持每请求读 DB 行，禁用/过期判定不被旧缓存遮蔽；另有行级 URL 校验，脏行不能借旧缓存放行。缓存 **写穿 + 延迟双删**，最终一致窗口收敛到约 1 秒；TTL 向上抖动，避免同批一起过期。**Bloom / L1 仍是进程内**（Guava / Caffeine，没有 RedisBloom，也没有分布式 L1）。C2 起跨实例靠 Redis pub/sub（`CacheBus`）：创建后广播 Bloom `put`，改链/启停/删除广播 L1 `invalidate`（订阅端跳过自己的 origin，只剔 L1，不碰 L2）；publish **fail-open**。Bloom 另有 24h 旁路 rebuild 和 ADMIN 手动触发，重建仍会装入已逻辑删除的码——经典 Bloom **不能删位**。L1/Bloom 指标是本进程计数，不是集群命中率。
 
-- **点击统计（Transactional Outbox）**：点击明细和 outbox 行同事务落库，热路径不发 MQ → RabbitMQ correlated confirm + mandatory（broker ack 才标 SENT）→ 消费端用确定性 eventId 唯一索引做幂等（同一事件重放，计数只 +1）→ 按天聚合，并预聚合 **device / referer_host / os / browser**（C2：轻量 UA 规则，**Edge 先于 Chrome**；**Geo 不做**，breakdown 白名单也不含 `geo`）。断 MQ 的演练是「跳转 302 不丢、恢复后自动追平」；关掉同步明细后，明细改由消费端回填，不丢点击。非人点击（预取、名单内预览 bot）照常 302，全链路不计。HEAD 探测不记点击。
+- **点击统计（Transactional Outbox）**。默认合格 GET 在同一事务写明细与 Outbox，Relay 异步投递，消费者按 eventId 去重后更新日汇总及 device、referer_host、os、browser 等维度。关闭同步明细时，由消费者回填。可恢复范围从成功持久化的事件开始；第三轮实测发现，消息无法路由时发布器仍可能正常返回，修复及独立对账列入打磨计划。HEAD、符合过滤条件的预取与预览 bot 不记点击。[验证记录](source-learning/2027-spring-review/round-3.md)
 
 - **物料与开放面（C1）**：QR 用 ZXing，码面永远是 `{public-base}/r/{code}`，扫出来仍走解锁、门禁和计数；短时分享链是 HMAC + `ROLE_QR_SHARE`，**没有** permitAll 的公开 PNG。建链/改链把 UTM **写时合并**进 `original_url`，跳转路径零改动，本服务的统计桶不含 utm。API Key 明文只在创建时出现一次，库存 SHA-256；分钟滑窗 + 自然日双配额。**USER / TENANT** 双 scope：TENANT 只有租户 ADMIN 的 JWT 能签发，读侧租户可见，写侧仍记创建者。点击 Webhook：HMAC-SHA256、时间窗 ±300s，secret 用 AES-256-GCM 落库；**PER_CLICK / AGGREGATE** 两种模式，聚合默认 60s 或 100 次封窗，单篇最多 500 条 link，续篇 `-partN`，迟到标 `late:true`，至少一次投递按 eventId 去重。聚合冲刷在单事务里分配每 endpoint 单调的 `flush_seq`，eventId 带上这个序号，不再因为撞车把增量吞掉。
 
@@ -60,7 +72,7 @@
 | 被问到 | 先答这句 |
 |--------|----------|
 | 为什么是滑窗不是令牌桶 | 实现就是 ZSET + Lua + Redis `TIME`；没写令牌桶，简历上也不写。 |
-| Outbox 和双写差在哪 | 明细和 outbox 同事务；热路径不发 MQ；confirm 之后才标 SENT；消费端 eventId 幂等。 |
+| Outbox 和双写差在哪 | 默认明细和 Outbox 同事务。请求返回、交换机确认、消息进队、唯一消费分别观察。第三轮已复现交换机退回仍被发布器视作正常返回。 |
 | Bloom 假阴/假阳 | 假阳落到缓存和库；假阴靠创建广播 `put`、24h rebuild、ADMIN 手动重建。位删不掉。 |
 | L1 为什么 origin-skip | 本进程刚写过，订阅端跳过自己，只剔 L1。 |
 | TENANT Key 谁能签发 | 只有租户 ADMIN 的 JWT；MEMBER 403。写仍记创建者，读按租户。 |

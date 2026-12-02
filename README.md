@@ -7,7 +7,7 @@
 ![MySQL·Redis·RabbitMQ](https://img.shields.io/badge/MySQL%20%C2%B7%20Redis%20%C2%B7%20RabbitMQ-8%20%C2%B7%207%20%C2%B7%203.13-informational)
 ![tests](https://img.shields.io/badge/tests-508%20%28226%2B280%2B2%29-brightgreen)
 
-多租户短链与点击分析。**v3.0.0 功能冻结**（2026-11-08，运营者萧北确认）：产品代码停在审计祖先 `3f545cc`，独立复审 Gate M1–M8 为 **PASS_WITH_NITS**，`mvn -B verify` **508/508**。没有新的明确指令之前，不再加产品功能。
+多租户短链与点击分析。**v3.0.0 功能冻结**（2026-11-08，运营者萧北确认）：产品代码停在审计祖先 `3f545cc`，独立复审 Gate M1–M8 为 **PASS_WITH_NITS**，`mvn -B verify` **508/508**。后续开发范围已记录在[4–6 周春招任务书](docs/source-learning/2027-spring-review/development-plan.md)。
 
 v2.0.0 把短链、302、缓存、Outbox、滑窗限流、API Key 和 Webhook 做完。3.0.0 在这之上收成现在这套：access 1 小时加 refresh 轮换；邀请加入与 ADMIN/MEMBER；variant 的 `matchRule` 先收窄再抽签；A/B 报告在条件路由或窗口内改过配置时返回 `NOT_APPLICABLE`；管理员重置会强制改密，并撤销该成员全部 API Key；聚合冲刷用单调 `flush_seq`；创建幂等指纹含访问密码的 HMAC（v2）；控制台有强制改密页和邀请接受。Flyway 停在 **V1–V15**。Spring Boot 父版本仍是 **3.3.5**，OpenAPI `info.version` 跟 pom 的 build-info 走，不另写一套版本号。
 
@@ -47,7 +47,7 @@ v2.0.0 把短链、302、缓存、Outbox、滑窗限流、API Key 和 Webhook �
 | 可观测 | 令牌守卫的 `/actuator/prometheus`、Grafana 自动 provision 看板、积压 gauge | [可观测](#可观测b1-prometheus--grafana) |
 | 工程 | Flyway V1–V15；测试 **508**（226 单测 + 280 集成 + 2 时区 fork）；GitHub Actions `mvn -B verify`；prod profile 收紧暴露面 | [测试与质量](#-测试与质量) |
 
-**冻结后不做**（详见[待办](docs/backlog.md)，只登记、不排期）：成员管理控制台、feed 条数/字节上限、创建幂等的 owner CAS 租约、API Key retention、短码防枚举、实时点击流、Geo、B10 Linux bench。**明确砍掉**：独立前端 SPA（维持单文件控制台）、重定向逐跳校验、熔断框架。AI / PostgreSQL / Supabase / 向量库、Spring Cloud / Seata / 多机房、云公网部署仍不在本仓库。没有萧北的明确指令，这些都不会开工。
+**冻结后不做**（详见[待办](docs/backlog.md)，只登记、不排期）：成员管理控制台、feed 条数/字节上限、创建幂等的 owner CAS 租约、API Key retention、短码防枚举、实时点击流、Geo。**明确砍掉**：独立前端 SPA（维持单文件控制台）、重定向逐跳校验、熔断框架。AI / PostgreSQL / Supabase / 向量库、Spring Cloud / Seata / 多机房、云公网部署仍不在本仓库。B10 已纳入本期基线与复测。
 
 ## 🚀 快速上手
 
@@ -680,16 +680,17 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 
 ## 🗺️ 待办与后续
 
-集中登记在 [docs/backlog.md](docs/backlog.md)。3.0.0 冻结之后这里不是排期表：
+2027 春招打磨已选定 4–6 周开发周期。任务优先级、依赖和验收以[开发任务书](docs/source-learning/2027-spring-review/development-plan.md)为准，问题证据见[三轮调研定稿](docs/source-learning/2027-spring-review/decision-report.md)。下表记录其余待办，详见[历史 Backlog](docs/backlog.md)。
 
 | 状态 | 事项 |
 |------|------|
-| 登记，不排期 | B10 Linux bench（上节数字不是 3.0.0 的成绩）；Geo；短码防枚举、实时点击流、UTM 构建器、Bot 过滤扩展 |
+| 已排期 | B10 Linux 基线与复测，见任务书 T01、T13 |
+| 登记，不排期 | Geo、短码防枚举、实时点击流、UTM 构建器、Bot 过滤扩展 |
 | 登记，不排期 | 成员管理控制台；feed 条数/字节上限与流式落库；创建幂等 owner CAS；API Key retention；端口白名单 / 出口代理 |
 | 明确砍掉 | 独立 SPA；恶意 feed 的逐跳重定向校验；熔断框架 |
 | 上云再议 | 自定义域名、多实例指标聚合（当前没有云部署） |
 
-没有萧北的明确指令，上表不会开工。
+表中其余登记项保留到后续选题。
 
 ## 📜 版本历史
 

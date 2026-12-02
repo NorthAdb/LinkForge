@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "diagram_type": "tree",
+  "meta": {
+    "title": "LinkForge 源码阅读地图",
+    "subtitle": "按归属组织源码。API 调用和 I/O 路径见运行架构及两张时序图。",
+    "locale": "zh-CN",
+    "output": "docs/source-learning/2027-spring-review/02-source-tree/02-source-tree.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/NorthAdb/LinkForge.git",
+      "revision": "03939fab2004f242bc6469ad2c6c2ec6cd29681f",
+      "provider": "github"
+    }
+  },
+  "layout": {
+    "direction": "down",
+    "gapX": 18,
+    "gapY": 40,
+    "nodeW": 118,
+    "nodeMaxW": 162
+  },
+  "nodes": [
+    {
+      "id": "repo",
+      "label": "LinkForge",
+      "sublabel": "Maven 单应用",
+      "sources": [
+        {
+          "path": "pom.xml",
+          "line": 12,
+          "end_line": 22
+        }
+      ]
+    },
+    {
+      "id": "java",
+      "label": "Java 应用",
+      "parent": "repo",
+      "sublabel": "com.linkforge",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/LinkForgeApplication.java",
+          "line": 7,
+          "end_line": 15
+        }
+      ]
+    },
+    {
+      "id": "resource",
+      "label": "运行资源",
+      "parent": "repo",
+      "sublabel": "配置、迁移和页面",
+      "sources": [
+        {
+          "path": "src/main/resources"
+        }
+      ]
+    },
+    {
+      "id": "eng",
+      "label": "工程验证",
+      "parent": "repo",
+      "sublabel": "测试、CI 与故障演练",
+      "sources": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "line": 1,
+          "end_line": 24
+        },
+        {
+          "path": "scripts"
+        }
+      ]
+    },
+    {
+      "id": "identity",
+      "label": "身份与租户",
+      "parent": "java",
+      "sublabel": "user / auth / security / apikey",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/security/SecurityConfig.java",
+          "line": 34,
+          "end_line": 68
+        },
+        {
+          "path": "src/main/java/com/linkforge/user"
+        }
+      ]
+    },
+    {
+      "id": "links",
+      "label": "短链与投放",
+      "parent": "java",
+      "sublabel": "link / 跳转、二维码、规则",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/controller/ShortLinkController.java",
+          "line": 36,
+          "end_line": 55
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/controller/RedirectController.java",
+          "line": 36,
+          "end_line": 48
+        }
+      ]
+    },
+    {
+      "id": "events",
+      "label": "统计与订阅",
+      "parent": "java",
+      "sublabel": "stats / webhook",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/stats/controller/StatsController.java",
+          "line": 36,
+          "end_line": 59
+        },
+        {
+          "path": "src/main/java/com/linkforge/stats/service/ClickStatsService.java",
+          "line": 92,
+          "end_line": 138
+        }
+      ]
+    },
+    {
+      "id": "platform",
+      "label": "公共支撑",
+      "parent": "java",
+      "sublabel": "config / common / observability / retention",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/config"
+        },
+        {
+          "path": "src/main/java/com/linkforge/observability"
+        },
+        {
+          "path": "src/main/java/com/linkforge/retention"
+        }
+      ]
+    },
+    {
+      "id": "migration",
+      "label": "Flyway 迁移",
+      "parent": "resource",
+      "sublabel": "V1–V15",
+      "sources": [
+        {
+          "path": "src/main/resources/db/migration"
+        }
+      ]
+    },
+    {
+      "id": "page",
+      "label": "浏览器控制台",
+      "parent": "resource",
+      "sublabel": "static/index.html",
+      "sources": [
+        {
+          "path": "src/main/resources/static/index.html",
+          "line": 508,
+          "end_line": 532
+        }
+      ]
+    },
+    {
+      "id": "deploy",
+      "label": "部署配置",
+      "parent": "resource",
+      "sublabel": "宿主应用与 Compose 依赖",
+      "sources": [
+        {
+          "path": "src/main/resources/application.yml",
+          "line": 1,
+          "end_line": 26
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 1,
+          "end_line": 30
+        }
+      ]
+    },
+    {
+      "id": "tests",
+      "label": "Java 测试",
+      "parent": "eng",
+      "sublabel": "单测与 Testcontainers 集成",
+      "sources": [
+        {
+          "path": "src/test/java/com/linkforge"
+        }
+      ]
+    },
+    {
+      "id": "drills",
+      "label": "演练脚本",
+      "parent": "eng",
+      "sublabel": "压测、MQ、Outbox、故障",
+      "sources": [
+        {
+          "path": "scripts"
+        }
+      ]
+    }
+  ]
+}
