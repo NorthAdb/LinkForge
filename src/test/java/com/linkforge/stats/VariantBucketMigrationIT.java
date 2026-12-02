@@ -58,9 +58,14 @@ class VariantBucketMigrationIT {
             repair.execute(dataSource);
             assertEquals(List.of("2026-11-01 A 2", "2026-11-01 a 3", "2026-11-02 A 4", "2026-11-03 a 3"),
                     variantRows(jdbc));
-            var afterFirstRun = jdbc.queryForList("SELECT * FROM lf_click_dim_daily ORDER BY id");
+            String snapshot = """
+                    SELECT id, tenant_id, link_id, stat_date, dim_type, dim_value, clicks,
+                           created_at, updated_at, HEX(variant_key_bytes) AS exact_key
+                    FROM lf_click_dim_daily ORDER BY id
+                    """;
+            var afterFirstRun = jdbc.queryForList(snapshot);
             repair.execute(dataSource);
-            assertEquals(afterFirstRun, jdbc.queryForList("SELECT * FROM lf_click_dim_daily ORDER BY id"));
+            assertEquals(afterFirstRun, jdbc.queryForList(snapshot));
 
             jdbc.update("""
                     INSERT INTO lf_click_dim_daily (tenant_id, link_id, stat_date, dim_type, dim_value, clicks)

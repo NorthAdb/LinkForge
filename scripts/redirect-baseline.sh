@@ -25,7 +25,9 @@ concurrency=${CONCURRENCY:-10}
 
 cleanup() {
   local code=$?
-  if (( code != 0 )); then docker logs --tail 40 "$app" 2>&1 || true; fi
+  if (( code != 0 )) && docker container inspect "$app" >/dev/null 2>&1; then
+    docker logs --tail 40 "$app" 2>&1 || true
+  fi
   docker rm -f -v "$app" "$broker" "$redis" "$mysql" >/dev/null 2>&1 || true
   docker network rm "$stack" >/dev/null 2>&1 || true
 }
@@ -60,6 +62,9 @@ db_ready() { docker exec "$mysql" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h 12
 wait_for 120 db_ready
 broker_ready() { docker exec -u rabbitmq "$broker" rabbitmq-diagnostics -q check_running >/dev/null 2>&1; }
 wait_for 120 broker_ready
+for image in "$java_image" "$node_image"; do
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+done
 echo "source=$commit profile=$profile requests=$requests warmup=$warmup concurrency=$concurrency"
 docker info --format 'kernel={{.KernelVersion}} arch={{.Architecture}} cpu={{.NCPU}} memoryBytes={{.MemTotal}}'
 docker image inspect --format '{{.RepoTags}} {{.Id}}' "$java_image" "$node_image" mysql:8.0 redis:7-alpine rabbitmq:3.13-management-alpine
