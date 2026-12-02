@@ -1,7 +1,45 @@
 # LinkForge 压测报告（P4，bench.md）
 
-> 数字纪律：本文所有数字来自 2026-10-24 本机实际运行（`scripts/bench.sh`），命令与原始输出摘要齐备，无任何推算或虚构。复现：`bash scripts/bench.sh`。
-> **时期注（Bw345-F2）**：以下数字是 **Windows 历史实测**，测于 `df904f8`（2026-10-24，Windows 10 + Docker Desktop/WSL2，**固定窗口限流时期**，早于 A7 Outbox / A9 Bloom / A10 singleflight / B7/B8 缓存 / B6 滑窗，也早于 v3.0.0）。**它们不是 3.0.0 的成绩，也不是 Linux 性能。B10 Linux bench 仍未跑**（backlog #1）。v3.0.0 冻结没有重跑本组，表内一个数都没改。未跑出新数字之前，简历与面试引用必须带上这句时期注。
+## 2027 春招 · 同机跳转对照
+
+提交 `03939fa` 与 `bf25a2b` 在同一台 Ubuntu 24.04 GitHub runner 上交替执行。宿主使用 Intel Xeon 6975P-C、4 vCPU、约 15.3 GiB，Linux `7.0.0-1018-aws` x86_64。应用为 Temurin 17.0.21.1，限 2 CPU / 1 GiB，堆 256–512 MiB。MySQL 使用 2 CPU / 2 GiB 和 tmpfs。Redis、RabbitMQ 与 Node 负载均在同一 Docker bridge，资源与 [T01](source-learning/2027-spring-review/batch-1-evidence.md#linux-跳转基线) 相同。T01 的历史样本使用 AMD 宿主，此处重跑旧包以确保同机可比。[原始日志和镜像 ID](https://github.com/NorthAdb/LinkForge/actions/runs/46880120522/job/143460524700)
+
+每版每组跑 3 次，每次并发 10、预热 100、采样 500，100% 请求访问同一已存在普通短链。每次同时检查 HTTP 302 与完整 Location。下表为中位数 [最小, 最大]，单位见表头。
+
+| 请求 | 版本 | 有效样本 | P95（ms） | P99（ms） | 有效请求/s | Hikari 平均获取连接（ms） |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 热 HEAD | 旧 | 1500/1500 | 59.16 [58.46, 60.05] | 67.30 [64.53, 67.45] | 326.49 [321.13, 332.65] | 0.012 [0.005, 0.021] |
+| 热 HEAD | 当前 | 1500/1500 | 61.07 [57.19, 65.15] | 65.35 [64.29, 73.04] | 316.66 [314.81, 324.52] | 0.011 [0.009, 0.016] |
+| 默认 GET | 旧 | 1500/1500 | 68.50 [67.88, 68.55] | 75.43 [73.84, 77.44] | 256.58 [250.82, 256.77] | 0.038 [0.033, 0.063] |
+| 默认 GET | 当前 | 1500/1500 | 67.88 [67.57, 68.79] | 77.48 [74.84, 77.98] | 254.32 [252.90, 255.89] | 0.074 [0.022, 0.084] |
+| 仅 Outbox GET | 旧 | 1500/1500 | 65.42 [64.23, 66.19] | 73.68 [70.61, 76.09] | 277.02 [275.16, 279.30] | 0.016 [0.013, 0.020] |
+| 仅 Outbox GET | 当前 | 1500/1500 | 65.50 [63.68, 67.37] | 72.75 [72.06, 73.68] | 276.84 [273.72, 286.58] | 0.029 [0.017, 0.029] |
+
+常规组每约 100 ms 采样一次连接池，等待队列峰值均为 0。平均连接获取耗时按测量窗口 Hikari timer 的 count/sum 差计算，涵盖同实例的后台任务。以下为每 500 请求的 SQL 摘要中位数 [最小, 最大]。按 SQL 表分别计数，独立核对结果以实际账本为准。
+
+| 请求 | 旧版主记录 SELECT | 旧版变体 SELECT | 当前主记录 SELECT | 当前版本快照 SELECT |
+| --- | ---: | ---: | ---: | ---: |
+| 热 HEAD | 165 [149, 166] | 499 [499, 499] | 500 [499, 500] | 217 [205, 232] |
+| 默认 GET | 215 [214, 223] | 499 [499, 500] | 500 [500, 500] | 254 [236, 260] |
+| 仅 Outbox GET | 212 [208, 238] | 500 [498, 500] | 500 [500, 500] | 233 [232, 263] |
+
+每次 GET 的追平账本单独核对了 600 条点击明细、600 条 Outbox、600 次报表点击（含预热），HEAD 为 0。仅 Outbox 模式由消费端回填明细。SQL 摘要偶有少计，脚本仍按实际行数检验。主记录查询增加，旧版逐请求查变体改为按版本合并快照查询。延迟区间在这个负载下有重叠，保留新请求的权威状态读取和版本快照。
+
+慢库实验另测两个 Java 实例，从同一客户端并发发 32 个 HEAD，每个实例 16 个，SingleFlight 等待阈值为 500 ms。短时持有该版 SingleFlight 访问表的写锁，以阻塞对应读路径。旧版锁 `lf_short_link`，当前版锁 `lf_link_version`。这是两个实现的故障阶段对照，锁住的表不同。两版均 32/32 正确跳转，每实例 1 次 leader 读取、15 次超时独立回源，每实例 SQL 阻塞峰值 10。Hikari 等待队列采样峰值旧版为 7 / 8，当前为 8 / 7，P99 分别为 3412.60 / 3439.23 ms。锁由夹具控制，结果用于观察回源放大。
+
+同机复跑时用同一脚本依次喂入两个已打包发行包，交替顺序并重复三次。
+
+```bash
+export REQUESTS=500 WARMUP=100 CONCURRENCY=10 MEASURE_POOL=1
+bash scripts/redirect-baseline.sh /abs/old.jar 03939fa dev
+bash scripts/redirect-baseline.sh /abs/current.jar "$(git rev-parse HEAD)" dev
+SLOW_DB_TABLE=lf_short_link bash scripts/redirect-baseline.sh /abs/old.jar 03939fa slow
+SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/current.jar "$(git rev-parse HEAD)" slow
+```
+
+## Windows 历史压测
+
+下文来自 2026-10-24 的 `df904f8`，Windows 10 + Docker Desktop/WSL2，采用当时的固定窗口限流。历史样本和复跑方式保留供对照。
 
 ## 环境
 
