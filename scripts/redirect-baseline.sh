@@ -89,9 +89,16 @@ start_app() {
     "$java_image" java -Xms256m -Xmx512m -jar /linkforge.jar >/dev/null
   docker cp "$jar" "$app:/linkforge.jar"
   docker start "$app" >/dev/null
-  if [[ "${2:-}" != missing-jwt ]]; then wait_for 120 app_ready; fi
+  if [[ "${2:-}" != missing-jwt ]]; then
+    wait_for 120 app_ready
+    wait_for 120 bootstrap_ready
+  fi
 }
 app_ready() { docker exec "$app" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /api/health HTTP/1.0\r\n\r\n" >&3; read -r line <&3; [[ "$line" == *" 200 "* ]]' 2>/dev/null; }
+bootstrap_ready() {
+  [[ $(sql "SELECT COUNT(*) FROM lf_user u JOIN lf_tenant t ON t.id=u.tenant_id
+           WHERE t.name='demo' AND u.username='admin'") == 1 ]]
+}
 consumed() { [[ $(sql "SELECT COALESCE(SUM(clicks),0) FROM lf_click_daily WHERE code='$code'") == "$1" ]]; }
 read_digests() {
   sql "SELECT COUNT_STAR, DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest
@@ -144,7 +151,7 @@ prod_smoke() {
   mq declare binding source=linkforge.click.exchange destination_type=queue \
     destination=linkforge.click.queue routing_key=click.recorded
   wait_for 60 consumed 1
-  assert_sql "SELECT COUNT(*) FROM lf_outbox WHERE status='SENT' AND sent_at IS NOT NULL" 1
+  wait_for 60 assert_sql "SELECT COUNT(*) FROM lf_outbox WHERE status='SENT' AND sent_at IS NOT NULL" 1
   sql "SELECT event_id,status,attempts,sent_at FROM lf_outbox"
   assert_sql "SELECT COUNT(*) FROM lf_consumed_event WHERE event_id=(SELECT event_id FROM lf_outbox)" 1
   driver report "$code" 1

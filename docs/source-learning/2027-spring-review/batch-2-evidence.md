@@ -39,3 +39,5 @@ API 可读到回滚来源 `sourceVersion` 和操作 `ROLLBACK`。旧版本保持
 双实例用例在 Linux CI 通过。B 在漏通知后读取 A 已提交的普通目标，停用成功后返回 404。改密后旧密码返回 401，旧 Cookie 只能看到解锁页。已在途请求收到旧目标，新请求在迟到回填后仍收到新目标。变体提交后 B 首次跳到新目标，在 B 的当前策略中受阻的目标返回 403。[双实例、全量测试与发行包冒烟](https://github.com/NorthAdb/LinkForge/actions/runs/46872599024/job/143430398111)
 
 首次 T05 CI 的两个新用例均通过。该轮的 V16 独立迁移测试将新增的 V17 也计入迁移数量，已将它固定在 V16。该轮的 `DimBreakdownIT` 两例均通过。[首次验收日志](https://github.com/NorthAdb/LinkForge/actions/runs/46871306217)
+
+一次发行包冒烟在健康端点已响应、初始账号尚未写入时尝试登录，得到 401。夹具现在等待初始账号实际可读，并分别等待消费者和 Relay 的终态。[启动竞态日志](https://github.com/NorthAdb/LinkForge/actions/runs/46873904464)
