@@ -26,6 +26,7 @@ mvn -B '-Dtest=RoundThreeProbeTest,RoundThreeReturnProbeTest,RoundThreeBusinessP
 ```bash
 git worktree add --detach ../LinkForge-t01-baseline 03939fa
 (cd ../LinkForge-t01-baseline && mvn -B -DskipTests package)
+export RABBIT_IMAGE=rabbitmq:3.13.7-management-alpine@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281
 REQUESTS=500 WARMUP=100 CONCURRENCY=10 bash scripts/redirect-baseline.sh \
   "$(cd ../LinkForge-t01-baseline && pwd)/target/linkforge-3.0.0.jar" 03939fa dev
 ```
