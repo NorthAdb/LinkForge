@@ -85,6 +85,7 @@ driver() {
   docker run --rm -i --network "$stack" --cpus 1 --memory 256m \
     -e LINKFORGE_BOOTSTRAP_PASSWORD="$password" -e BASE_URL="${DRIVER_BASE_URL:-http://app:8080}" \
     -e BASE_URL_B="${DRIVER_BASE_URL_B:-}" -e MEASURE_POOL="${MEASURE_POOL:-0}" \
+    -e LINKFORGE_FIXTURE_TOKEN \
     "$node_image" node --input-type=module - "$@" < scripts/redirect-baseline.mjs
 }
 wait_for() {
@@ -241,10 +242,11 @@ prod_smoke() {
   assert_sql "SELECT dim_value,clicks FROM lf_click_dim_daily WHERE link_id=$link_id AND dim_type='variant' ORDER BY BINARY dim_value" $'A\t2\na\t3'
   driver variant-report "$code"
 
-  local original retry
-  original=$(driver create-idempotent)
+  local token original retry
+  token=$(driver login)
+  original=$(LINKFORGE_FIXTURE_TOKEN="$token" driver create-idempotent)
   docker stop "$redis" >/dev/null
-  retry=$(driver create-idempotent)
+  retry=$(LINKFORGE_FIXTURE_TOKEN="$token" driver create-idempotent)
   [[ "$original" == "$retry" ]] || { echo 'Lost the committed create result with Redis stopped' >&2; return 1; }
   assert_sql "SELECT COUNT(*) FROM lf_short_link WHERE original_url='https://example.com/prod-idempotency'" 1
   echo 'IDEMPOTENT CREATE OK redis=stopped rows=1'

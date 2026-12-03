@@ -67,9 +67,13 @@ if (action === 'create') {
   const link = await api('/api/links', { originalUrl: location }, await login());
   assert.ok(link.code);
   console.log(link.code);
+} else if (action === 'login') {
+  console.log(await login());
 } else if (action === 'create-idempotent') {
+  const token = process.env.LINKFORGE_FIXTURE_TOKEN;
+  assert.ok(token, 'authenticate before starting the Redis outage');
   const link = await api('/api/links', { originalUrl: 'https://example.com/prod-idempotency' },
-    await login(), 'prod-idempotency');
+    token, 'prod-idempotency');
   assert.ok(link.code);
   console.log(JSON.stringify(link));
 } else if (action === 'create-variants') {
