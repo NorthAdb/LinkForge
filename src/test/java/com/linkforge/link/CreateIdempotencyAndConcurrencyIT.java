@@ -52,6 +52,30 @@ class CreateIdempotencyAndConcurrencyIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void retryAfterCommittedCreateSurvivesLossOfRedisResult() throws Exception {
+        var registration = postJson("/api/auth/register", om.writeValueAsString(Map.of(
+                "tenantName", unique("t"), "username", unique("u"), "password", "it-pass-123456")), null);
+        assertEquals(200, registration.getStatusCode().value(), registration.getBody());
+        var account = body(registration).path("data");
+        String token = account.path("token").asText();
+        String key = "lost-result";
+        String json = om.writeValueAsString(Map.of("originalUrl", "https://example.com/retry-after-commit"));
+
+        var first = postJsonWithHeader("/api/links", json, token, "Idempotency-Key", key);
+        assertEquals(200, first.getStatusCode().value(), first.getBody());
+        var original = body(first).path("data");
+
+        // A lost client response followed by loss of the cache entry must still be replayable.
+        redis.delete("linkforge:rl:it-p3:idem:" + account.path("userId").asLong() + ":" + key);
+        var retry = postJsonWithHeader("/api/links", json, token, "Idempotency-Key", key);
+        assertEquals(200, retry.getStatusCode().value(), retry.getBody());
+        assertEquals(original, body(retry).path("data"), "retry must return the committed create result");
+
+        var links = get("/api/links?page=1&size=100", token);
+        assertEquals(1, body(links).path("data").path("total").asLong());
+    }
+
+    @Test
     void concurrentSameKeyCreatesSingleLink() throws Exception {
         String token = registerForToken();
         String json = om.writeValueAsString(Map.of("originalUrl",
