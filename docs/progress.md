@@ -1,10 +1,8 @@
 # LinkForge 开发进度与验收记录
 
-> 执行者：GLM（zcode + pstack poteto-mode），按《LinkForge 实施与验收方案》顺序推进。
-> 本文件是审计核对的主要证据：每阶段验收勾选、真实执行的命令与输出摘要、决策记录。
-> **当前**：v3.0.0 功能冻结（2026-11-08，运营者萧北确认）。产品代码祖先 `3f545ccf01bbc7eea36f13e557a6679b9adb4628`（Merge #27）。独立复审 **PASS_WITH_NITS**，`mvn -B verify` **508/508**（226 单测 + 280 集成 + 2 时区 fork），Gate M1–M8 通过。Flyway V1–V15。本轮只把 `pom.xml` 升到 3.0.0，并改写对外文档；无新功能、无迁移。没有萧北的明确新指令，不开产品功能。
-> **历史快照说明**：下文 P0–FE 各节及其 SHA 是当时的记录，不是当前产品说明。v2.0.0 发布轮、C5「功能冻结」、FE 波都已经过去：C5 之后按指令解冻过，FE 波只覆盖了当时的控制台。批次 1 起见文末索引；v3.0.0 冻结章接在索引之后。活文档以 `README.md`、`docs/resume.md`、`docs/demo-talk.md`、`docs/backlog.md` 为准。
-> **压测数字口径（简历引用先看这里）**：文中 health 888 QPS、13→276 QPS、P50 678→31ms、以及 A7 节的 20.1 QPS，都是 **Windows 历史实测**（固定窗口限流时期，早于 3.0.0）。**不是本版成绩，也不是 Linux 性能。B10 仍未跑**，3.0.0 不引用这些数字作为当前吞吐。
+> **当前交付**：2027 春招 T01–T15 已验收并合入主线。交付提交 `37af7e4` 通过全量 532 例 Maven、Node 契约、纯 prod、Chromium、独立对账、双 Relay 和 RabbitMQ 迁移。当前部署默认 RabbitMQ 4.4.1，Flyway V1–V20。[任务与各批 CI](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证) · [主线交付 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577)
+> **历史记录**：GLM 按《LinkForge 实施与验收方案》执行过早期阶段。下文 P0–FE、后续审计与 2026-11-08 冻结章保留对应版本和测试证据。其中 508/508、Flyway V1–V15 属于 v3.0.0 标签时点。章节正文保留当时的待办和验收口径。
+> **性能记录**：T01/T13 已完成 Linux 同机跳转对照。文中的 888 QPS、13→276 QPS、P50 678→31ms 和 A7 的 20.1 QPS 来自更早的 Windows 试验。[带提交和负载的对照](bench.md#2027-春招--同机跳转对照)
 
 ## 状态总览
 
@@ -1791,7 +1789,7 @@ grep 复查确认：仓库无 AI/向量/LLM/pgvector/Supabase 依赖（pom 无�
 
 ## 2027 春招项目开发
 
-各任务以提交号、环境和验收产物为准。此前章节保留各自的日期和版本。
+五批交付的验收提交、主线合并顺序及 CI 集中在[任务书交付总表](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证)。
 
 - T01–T04 记录旧缺陷、纯 prod 发行包、消息退回和精确分桶。[第一批](source-learning/2027-spring-review/batch-1-evidence.md)
 - T05–T07 固定并发停用、发布与回滚、双实例一致性。[第二批](source-learning/2027-spring-review/batch-2-evidence.md)

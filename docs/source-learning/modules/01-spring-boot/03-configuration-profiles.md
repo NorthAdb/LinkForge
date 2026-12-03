@@ -1,5 +1,7 @@
 # 1.3 配置体系与 Profile
 
+> profile 的原始例子按编写时点保留。当前纯 prod 的连接变量和冒烟方法见[春招验收](../../2027-spring-review/batch-1-evidence.md#t02--纯-prod-启动与冒烟)。
+
 ## 1. 本节学习目标
 
 1. 读懂 `application.yml` 的三文档结构，知道哪段配置在哪些 profile 下生效。

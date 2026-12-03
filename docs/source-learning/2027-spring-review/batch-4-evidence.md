@@ -22,3 +22,5 @@ ORDER BY created_at LIMIT 20;
 ## T13 · 同机性能与慢库峰值
 
 `03939fa` 和 `bf25a2b` 在同一 Ubuntu 24.04 runner 上各跑三次，单组并发 10、预热 100、采样 500。六组各 1500/1500 状态与 Location 正确。新版本每请求读主记录，连接池等待采样峰值在常规组均为 0。双实例短时锁住各版 SingleFlight 的读表时，每实例 15 次 follower 超时、10 个 SQL 等待峰值。保留权威状态读取和版本化快照。[对照数据与复跑命令](../../bench.md#2027-春招--同机跳转对照) · [性能作业](https://github.com/NorthAdb/LinkForge/actions/runs/46880120522/job/143460524700)
+
+该运行的性能作业通过，同轮的双 Relay 作业失败。双 Relay 后续在第四批验收提交 `26552b3` 和主线交付提交 `37af7e4` 通过。[同轮双 Relay 日志](https://github.com/NorthAdb/LinkForge/actions/runs/46880120522/job/143460524709) · [第四批 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46911239107/job/143571917097) · [主线 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577/job/143592624355)

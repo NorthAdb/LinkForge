@@ -1,5 +1,7 @@
 # 10.2 Outbox 与 Relay：同事务双写、定时抽水与指数退避
 
+> 原投递路径按教材基线保留。当前两个 Relay 的竞争发布、条件回写与指标证据见[春招验收](../../2027-spring-review/batch-4-evidence.md#t12--双-relay-恢复与积压告警)。
+
 > 本课回答一个问题：跳转事务里多写的那行 `lf_outbox` 是干嘛的？为什么有了它，RabbitMQ 停机一小时，跳转依旧 302、点击一行不丢？本课从「双写问题」讲起，逐行拆 `ClickOutboxRelay` 的 79 行，并把 `outbox-drill.sh` 的故障剧本对到代码上。
 
 ## 1. 本节学习目标

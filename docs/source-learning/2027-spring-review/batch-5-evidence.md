@@ -54,4 +54,6 @@ bash scripts/redirect-baseline.sh "$jar" "$commit" rabbit-migration
 
 干净 Linux 同提交 `8c25375` 使用 Maven 全量 532 例（233 个单测、297 个集成、2 个时区用例），包含浏览器继续页与既有 303 契约。Node 控制台契约、纯 prod 冒烟与 Chromium 主线通过。Chromium 实测 v1、v2/B 和 v5 各一次，密码流程实际抵达目标页。Windows Docker Desktop 同一产品代码另通过纯 prod 冒烟，缺 JWT 时退出，恢复路由后发件箱从 PENDING 变 SENT，A/a 是 2/3。[Linux 全量与 prod 证据](https://github.com/NorthAdb/LinkForge/actions/runs/46912851220/job/143572689565) · [Chromium 走查](https://github.com/NorthAdb/LinkForge/actions/runs/46912851220/job/143577032060)
 
+合入主线后，交付提交 `37af7e4` 重新跑遍同一清单。Chromium 在该提交通过，独立对账恢复 3 条已持久化点击并单列 1 次未持久化的 302，双 Relay 的两份投递只聚合 1 次。RabbitMQ 升级后核对 6 条、冷恢复核对 3 条，主线运行的夹具恢复用时为 27 秒。前文 17 秒对应另一轮独立验收。[主线完整 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577) · [主线 Chromium](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577/job/143592623838)
+
 个人贡献可取 `1999451` 的并发停用修复、`7ff7791` 的独立对账、`351f671` 的迁移夹具和 `3c9c979` 的 Chromium 验收扩展。面试与简历以实跑证据为准。

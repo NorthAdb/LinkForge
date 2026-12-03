@@ -32,10 +32,21 @@
 ```bash
 export REQUESTS=500 WARMUP=100 CONCURRENCY=10 MEASURE_POOL=1
 export RABBIT_IMAGE=rabbitmq:3.13.7-management-alpine@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281
-bash scripts/redirect-baseline.sh /abs/old.jar 03939fa dev
-bash scripts/redirect-baseline.sh /abs/current.jar "$(git rev-parse HEAD)" dev
+# 从 03939fa 和 bf25a2b 分别打包，将路径替换为对应的 jar。
+run_old() {
+  bash scripts/redirect-baseline.sh /abs/old.jar 03939fa dev
+}
+run_t13() {
+  bash scripts/redirect-baseline.sh /abs/t13.jar bf25a2b dev
+}
+run_old
+run_t13
+run_t13
+run_old
+run_old
+run_t13
 SLOW_DB_TABLE=lf_short_link bash scripts/redirect-baseline.sh /abs/old.jar 03939fa slow
-SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/current.jar "$(git rev-parse HEAD)" slow
+SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/t13.jar bf25a2b slow
 ```
 
 ## Windows 历史压测
@@ -69,7 +80,7 @@ SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/current.jar
 | GET /r/{code} 正式（default） | t4 c50 30s | **14.9** | 1.72s | 2.00s | 364 超时（>2s），0 读 写 连接错 |
 | POST /api/links（default） | t2 c20 20s | **13.5** | 1.25s | 1.90s | 0 非 2xx（全部 200），31 超时 |
 
-**Redis 缓存命中率（正式跳转段，30s）**：keyspace_hits delta=497，keyspace_misses delta=0 → **命中率 100%**（预热后纯命中，回源零次）。
+**Redis 全局 keyspace 观测（正式跳转段，30s）**：hits 增加 497，misses 增加 0。这组全局计数包含各类 Redis 键。按请求统计的数据库查询数见上方 Linux 样本。
 
 ## 解读（写路径分解）
 

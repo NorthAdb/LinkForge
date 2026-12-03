@@ -6,13 +6,13 @@
 
 **LinkForge｜多租户短链投放与点击分析**　Java / Spring Boot / MySQL / Redis / RabbitMQ
 
-- 支持团队管理短链、按设备和时间筛选目标并加权跳转。符合统计条件的访问可在同一事务写入点击明细和 Outbox，消费端按事件 ID 去重并更新汇总。
+- 支持团队管理短链、按设备、系统、语言和时间筛选目标并加权跳转。符合统计条件的访问可在同一事务写入点击明细和 Outbox，消费端按事件 ID 去重并更新汇总。
 - 修复迟到编辑覆盖停用的竞态，按提交字段写入，对规则替换校验版本。用固定交错的 HTTP 回归验证停用后仍返回 404，过期规则编辑返回 409。发布历史与当前路由同事务提交，回滚生成新版本，访客请求读主库当前状态和同版本快照。[并发、回滚及双实例回归](source-learning/2027-spring-review/batch-2-evidence.md)
 - 编写独立点击对账脚本，按 eventId 核对明细、Outbox、去重和汇总。在隔离 Linux 环境恢复三条已持久化点击，重放后汇总不变，插入人工差额后报告定位到 A 桶。[独立对账实测](source-learning/2027-spring-review/batch-3-evidence.md#t10--已知事件集对账与恢复)
 
 - 实现规则草稿与已发布版本预览，点击从跳转实际生效版本进入明细、Outbox 与版本报表。Chromium 复核跨午夜规则、发布、冲突、回滚与版本归因。[浏览器与全量回归](source-learning/2027-spring-review/batch-3-evidence.md)
 
-- 在隔离环境复演双 Relay 的已确认未回写故障，两次 Broker 投递只聚合一次。完成 RabbitMQ 3.13.7 → 4.2.9 → 4.4.1 迁移与旧版冷恢复，按稳定事件 ID 核对升级、重试与恢复账本。[双 Relay 与观测](source-learning/2027-spring-review/batch-4-evidence.md) · [迁移与恢复](source-learning/2027-spring-review/batch-5-evidence.md)
+- 在隔离 Linux 环境复演双 Relay 的已确认未回写故障，两次 Broker 投递只聚合一次。完成 RabbitMQ 3.13.7 → 4.2.9 → 4.4.1 迁移与旧版冷恢复，按稳定事件 ID 核对升级、重试与恢复账本。[双 Relay 与观测](source-learning/2027-spring-review/batch-4-evidence.md) · [迁移与恢复](source-learning/2027-spring-review/batch-5-evidence.md)
 
 ## v3.0.0 冻结版素材库
 

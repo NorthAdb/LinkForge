@@ -388,7 +388,7 @@ flowchart LR
 
 **标签与检索（批次 3a）**：`tags` 是链接上的规范化标签集（小写、去重、单标签 `[a-z0-9_-]{1,32}`、最多 10 个），存单列逗号串（本量级不建关联表），更新三态与 variants 同款（不传=不动、空数组=清空）；列表/导出用 `tag` 整词筛选（子串不误命中）、`keyword` 子串检索，二者可组合。
 
-**缓存提示**：每个访客请求读取主库当前状态和版本；写穿、失效广播与延迟清理只维护缓存里的目标提示。缓存键 `linkforge:code:{code}`；幂等键 Redis 两段式（pending→`v3:<指纹v2>:<code>`）保留 24h，重放先于限流判定、指纹不一致 409（批次 3b）；**指纹含访问密码的 HMAC**（服务端 pepper，`LINKFORGE_IDEMPOTENCY_PEPPER`）——同 key 换密码不再静默重放旧链，存量无密码指纹遇带密码请求一律 409 fail-closed。**创建幂等的并发口径**：settle 之后的重放去重只覆盖**顺序重放**。同 key 的并发首创没有 owner 租约——`pending` 是 5 秒的尽力而为标记（无 owner 校验，Redis 故障即 fail-open）。两个并发请求仍可能都执行，最后由短码唯一索引兜底。带 owner 的 CAS 租约只登记在 backlog，3.0.0 不宣称「同 key 只执行一次」。CSV 导入是另一条合同：同 key 同文件的并发由 owner lease 互斥（同文件 `IN_PROGRESS`、异文件 `REUSED`）；进程在导入中途崩溃靠 TTL 过期后重跑，不宣称崩溃恰好一次。
+**缓存提示**：通过限流的访客请求读取主库当前状态和版本。写穿、失效广播与延迟清理维护缓存里的目标提示。缓存键 `linkforge:code:{code}`；幂等键 Redis 两段式（pending→`v3:<指纹v2>:<code>`）保留 24h，重放先于限流判定、指纹不一致 409（批次 3b）；**指纹含访问密码的 HMAC**（服务端 pepper，`LINKFORGE_IDEMPOTENCY_PEPPER`）——同 key 换密码不再静默重放旧链，存量无密码指纹遇带密码请求一律 409 fail-closed。**创建幂等的并发口径**：settle 之后的重放去重只覆盖**顺序重放**。同 key 的并发首创没有 owner 租约——`pending` 是 5 秒的尽力而为标记（无 owner 校验，Redis 故障即 fail-open）。两个并发请求仍可能都执行，最后由短码唯一索引兜底。带 owner 的 CAS 租约只登记在 backlog，3.0.0 不宣称「同 key 只执行一次」。CSV 导入是另一条合同：同 key 同文件的并发由 owner lease 互斥（同文件 `IN_PROGRESS`、异文件 `REUSED`）；进程在导入中途崩溃靠 TTL 过期后重跑，不宣称崩溃恰好一次。
 
 ### 规则发布、预览与归因 API
 
@@ -428,7 +428,7 @@ flowchart LR
 
 ### 跳转读取与版本一致性
 
-- 每个新访客请求读取主库当前状态和版本。变更成功后才开始的请求读取新版本，已读到旧版本的在途请求可按旧快照完成。目标 URL 缓存命中时省掉 Redis 往返。
+- 通过跳转限流后读取主库当前状态和版本。变更成功后才开始的请求读取新版本，已读到旧版本的在途请求可按旧快照完成。本地 L1 命中有效的目标提示时可省去该提示的 Redis GET。
 - `SingleFlight` 只合并同进程中同一短码、同一版本的快照查询。跟随请求默认等待 500 ms，超时独立查询同一版本。普通单目标使用主记录上的 URL。
 - Bloom 和空值缓存用于观察缺失，漏收广播后新建码仍由主库查到。Redis pub/sub 刷新各实例的 Bloom 与 URL 提示，L1 TTL、定期 rebuild 和回填处理维护本地状态。已逻辑删除的短码仍占用，Bloom 位无法删除。
 - 双实例验证覆盖停用、改密、漏通知、迟到缓存回填、最终目标门禁，以及旧在途请求的版本边界。[T07 证据](docs/source-learning/2027-spring-review/batch-2-evidence.md#t07--两实例跳转)
@@ -581,7 +581,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 
 | 变量 | 说明 |
 |------|------|
-| `LINKFORGE_BOOTSTRAP_PASSWORD` | bootstrap 用户口令 |
+| `LINKFORGE_BOOTSTRAP_PASSWORD` | 首次初始化账号所需口令。已有账号且关闭 `LINKFORGE_BOOTSTRAP_ENABLED` 时可省略。 |
 | `SPRING_DATASOURCE_PASSWORD` / `SPRING_RABBITMQ_PASSWORD` | MySQL / RabbitMQ 口令 |
 | `JWT_SECRET` | JWT HMAC 密钥 ≥32 字符（也用于解锁 cookie 域分离派生） |
 
@@ -638,7 +638,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 |------|------|
 | `LINKFORGE_LINK_ACCESS_TTL_SECONDS` / `_UNLOCK_IP_MAX` / `_UNLOCK_CODE_MAX` / `_UNLOCK_WINDOW_SECONDS` | 3600 / 5 / 50 / 300 |
 | `LINKFORGE_APIKEY_QUOTA_PER_MINUTE` / `_PER_DAY` / `_MAX_ACTIVE` | 120 / 10000 / 10 |
-| `LINKFORGE_WEBHOOK_ENABLED` / `_SECRET_KEY` / `_RELAY_FIXED_DELAY_MS` / `_MAX_ATTEMPTS` / `_ALLOW_PRIVATE_TARGETS` | true / env 必填 32 字节 / 2000 / 8 / false（仅测试） |
+| `LINKFORGE_WEBHOOK_ENABLED` / `_SECRET_KEY` / `_RELAY_FIXED_DELAY_MS` / `_MAX_ATTEMPTS` / `_ALLOW_PRIVATE_TARGETS` | true / 启用投递需提供 32 字节密钥的 Base64 / 2000 / 8 / false（测试才可开启） |
 | `LINKFORGE_WEBHOOK_AGGREGATE_MAX_PARTS` / `_AGGREGATE_SWEEP_FIXED_DELAY_MS` / `_AGGREGATE_SWEEP_INITIAL_DELAY_MS` | 10 / 5000 / 3000（C1 聚合 digest：part 硬上限与扫窗节奏；窗口/阈值按租户在 endpoint 上配置） |
 | `LINKFORGE_PUBLIC_BASE_URL` | http://localhost:8080（QR 码面与分享链的对外 origin） |
 | `LINKFORGE_QR_SHARE_SECRET` | 空（=由 `JWT_SECRET` 域分离派生分享签名密钥） |
@@ -670,10 +670,10 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 
 ## 🧪 测试与质量
 
-- CI 运行 Maven 全量测试、Node 契约、纯 prod 冒烟、Chromium 回归、独立对账和故障演练。接受结果按具体提交记录在任务书，测试数来自对应 CI 输出。[验收索引](docs/source-learning/2027-spring-review/development-plan.md)
+- CI 运行 Maven 全量测试、Node 契约、纯 prod 冒烟、Chromium 回归、独立对账和故障演练。T01–T15 的验收提交、合并号及 CI 按批列在任务书。[验收索引](docs/source-learning/2027-spring-review/development-plan.md#交付状态与合并验证)
 - **红先纪律**：每个特性先提交测试（CI 红 = 证据）再提交实现（CI 绿）；B 波 3+4+5 轮 13 次分支红全部留档根因（progress.md）
 - **CI**：GitHub Actions `mvn -B verify`（ubuntu + 原生 Docker Testcontainers），main、功能分支、修复分支的 push 和 PR 运行
-- **连接预算口径**：集成测试共享一个 Testcontainers MySQL（`--max-connections=500` 是**配置侧天花板**）；上下文峰值 ≈ 27×10+15×4 = **330 是最坏情形推导值**（每上下文 Hikari 同时满池的纸面相加；42 个 *IT、15 个显式 4，其中 C1/C2/C3/C4 新增各 3/4/2/1 个均 4，C5 零新 IT；时区 fork 独立 JVM 另计），余量 170，全绿即零 `Too many connections`。三个 relay-enabled webhook IT 钉 `@DirtiesContext(AFTER_CLASS)`，类结束即关上下文，实际峰值低于纸面。（注：330 是 C5 时点的推导；批次 1–3 累计新增 25 个 *IT 类（现共 67 个）后纸面峰值待重算，「全绿即零 `Too many connections`」的实测结论不变）
+- **测试数据库连接**：集成测试共享的 Testcontainers MySQL 配置上限为 500。C5 时点的 330 是当时各上下文 Hikari 连接池上限相加所得的估算。现有测试见[集成测试基类](src/test/java/com/linkforge/AbstractIntegrationTest.java)，各次实跑见[CI](docs/source-learning/2027-spring-review/development-plan.md#交付状态与合并验证)。
 - **对账与故障演练**：`scripts/mq-drill.sh` / `scripts/outbox-drill.sh` 断 MQ 追平；`scripts/fault-drill.sh`（C4）redis 停服 / webhook 5xx / mysql 只读三段，本机实测 `FAULT DRILL OK`（C5 于 tip `e0c567c` 复验，2026-11-01：只读态 GET /r 仍 302——点击记账 fail-open，HEAD 保留次要；PASS 行原文见 [docs/progress.md](docs/progress.md) C5 章 Compose 手验证据），回归皆绿
 - 审计证据与逐轮记录：[docs/progress.md](docs/progress.md)。P0–FE 各章是历史快照；文末索引与 2027 春招任务书可定位各阶段证据
 
@@ -683,7 +683,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 
 ## 🗺️ 待办与后续
 
-2027 春招交付按五批验收。任务优先级、依赖和验收以[开发任务书](docs/source-learning/2027-spring-review/development-plan.md)为准，问题证据见[三轮调研定稿](docs/source-learning/2027-spring-review/decision-report.md)。下表记录其余待办，详见[历史 Backlog](docs/backlog.md)。
+2027 春招 T01–T15 按五批验收并合入主线。各批提交和 CI 见[任务书](docs/source-learning/2027-spring-review/development-plan.md#交付状态与合并验证)。开放事项及 P2 选做项见[Backlog](docs/backlog.md#2027-春招交付后待办)。
 
 | 状态 | 事项 |
 |------|------|
@@ -705,7 +705,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 | **解冻批次 3（含于 v3.0.0）** | 2026-11-08 | P1 主体：3a 链接标签/关键词检索 + variant 动态路由（设备/语言/时间窗规则收窄抽签；V13）→ 3b 原始点击导出（10 万行上限）、A/B 分布拟合诊断、幂等深化（请求指纹 409、重放不烧限流、导入支持 Idempotency-Key）、URLhaus 恶意域名 feed 同步（默认关；V14）；测试 366→440；收尾文档对账随批完成 |
 | **外部审计修复波（含于 v3.0.0）** | 2026-11-08 | 批次 1–3 交付经外部审计（Grok）复审判 FAIL/MUST_FIX，8 项必修以三 PR 全数修复并合入：PR-A 会话撤销原子化（refresh/logout-all 同锁串行、token_version 原子自增）+ 最后 ADMIN 护栏改锁内当前读 + 管理员重置连带永久撤销 API Key 且改密墙覆盖被撤 Key（M1/M2/M7）；PR-B 聚合冲刷改单事务 drain + 单调 flush_seq（V15）、幂等指纹纳入密码 HMAC、CSV 导入 owner lease 互斥（M3/M4/M5）；PR-C 控制台编辑无损保存 matchRule、CSV 导出公式中和（M6/M8）；并发合同测试以屏障交错钉住竞态。测试 440→472。当时列出的 Should-fix 已由下一行的 S/N 波交付或改为登记，不再是待办队列 |
 | **S/N 波（含于 v3.0.0）** | 2026-11-08 | 审计 Should-fix 的瘦身一波（两 PR 合入）：PR-α（#25）S1 A/B 报告适用性门（条件路由/窗口内配置变更/配置史不可证时返回 NOT_APPLICABLE + 理由码，不再对失真分布硬给拟合结论）、S4-4 跨午夜时间窗改开窗日星期归属、S4-1 stats 总量/按天/UV 改同一可重复读快照、N1 异常日志卫生（带 cause 的 BizException 服务端恰记一次 + X-Correlation-Id 贯穿）、S4-5 认证存储故障时双过滤器回稳定 503、S3 feed `last_success` 改「最后成功应用」口径；PR-γ（#24）S2 控制台闭环小件组（强制改密页、邀请接受、`prompt()` 移除改 modal、启动会话恢复、导入 refresh 重试、logout-all 按钮、列表关键词/标签筛选）。测试 472→508（226+280+2），无新迁移（V15 仍最新）。成员管理 UI、feed 上限、创建租约 CAS、Key retention 改为登记、不排期。独立复审随后判 PASS_WITH_NITS，随 v3.0.0 冻结 |
-| **C5（含于 v3.0.0）** | 2026-11-01 | 收口 C5：点击记账 fail-open（`resolveForGet` 调用点 catch `DataAccessException`、meter `linkforge.click.record.failopen`——主链路 302 不依赖 Redis/点击写/Webhook 任一侧写成功）+ C4 nit 收尾（main tip 记账行、absent fail-open meter、Compose 手验证据入档 progress）+ fault-drill mysql-ro 主探针改 GET 302 + 面试 Demo 五步（README）；测试 315→319。当时宣布过一次功能冻结，随后按运营者指令解冻；现行冻结是 v3.0.0 |
+| **C5（含于 v3.0.0）** | 2026-11-01 | 收口 C5：点击记账 fail-open（`resolveForGet` 调用点 catch `DataAccessException`、meter `linkforge.click.record.failopen`——主链路 302 不依赖 Redis/点击写/Webhook 任一侧写成功）+ C4 nit 收尾（main tip 记账行、absent fail-open meter、Compose 手验证据入档 progress）+ fault-drill mysql-ro 主探针改 GET 302 + 面试 Demo 五步（README）；测试 315→319。当时宣布过一次功能冻结，随后按运营者指令解冻，最终于 v3.0.0 再次冻结 |
 | **C4（含于 v3.0.0）** | 2026-11-01 | 深化 C4：Webhook SSRF DNS rebinding 钉死（httpclient5 + 自定义 DnsResolver——投递时一次解析、全 IP 校验、只连已校验地址，Host/SNI 保原 hostname）+ 故障演练 `scripts/fault-drill.sh`（redis 停服 / webhook 5xx / mysql 只读，SKIP 语义）+ Redis L2/幂等 fail-open（`linkforge.cache.failopen`）+ C3 审计修复并入（S1 建链+variants 同事务 / N2 update 带 variants / N3 delete 清 variants）；测试 307→315；红先三块 CI 留档（conclusion 列） |
 | **C3（含于 v3.0.0）** | 2026-10-31 | 深化 C3：A/B 权重分流（一码多目标 ≤10 按权重抽签、密码/门禁/UTM 仍链层、`dim=variant` 统计分桶）+ 批量 CSV 导入（同步 multipart ≤100 行、部分失败返回文件行号+原因、专用 import 限流）；V10 迁移；测试 281→307；红先两块 CI 留档（conclusion 列） |
 | **C2（含于 v3.0.0）** | 2026-10-31 | 深化 C2：Bloom put 广播 + 定时 rebuild（24h + ADMIN 手动、单飞、旁路原子替换）+ L1 失效广播（origin 跳过、只剔 L1）；维度 os/browser（轻量 UA 规则，Geo 不做）；C1 审计 N1/N4 docs；测试 261→281；红先四轮 CI 留档（conclusion 列） |

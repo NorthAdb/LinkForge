@@ -1,5 +1,7 @@
 # 11.3 统计 API 与对账：StatsController 五端点、口径统一、A/B 诊断与 ClickLogReconciler
 
+> 原报表与回补路径按教材基线保留。当前按版本归因和独立账本回归见[春招验收](../../2027-spring-review/batch-3-evidence.md#t09--点击版本)。
+
 > 本课回答三个问题：看板上的每个数字是从哪张表、哪个快照读出来的？A/B 报告凭什么有时拒绝出数？MQ 丢过的事件靠什么补回来？前半段拆 `StatsController` 的五端点（days 钳制、dim 白名单、404 归属语义、同窗同源同快照的 stats、带适用性门的 ab-report、原始点击导出），后半段拆 `ClickLogReconciler`（扫描 SQL 的两个排除条件、确定性 eventId 的配合、行级 catch），最后把 `mq-drill.sh` 的三幕剧本对到代码上。
 
 ## 1. 本节学习目标

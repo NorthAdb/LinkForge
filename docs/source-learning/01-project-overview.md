@@ -1,5 +1,7 @@
 # 01 · 项目全景：LinkForge 到底是什么
 
+> 下文按 v3.0.0 标签时点介绍项目。当前版本路由、V16–V20、RabbitMQ 4.4.1 和测试结果见[项目 README](../../README.md)及[春招交付](2027-spring-review/development-plan.md#交付状态与合并验证)。
+
 > 阅读顺序：本文是整套教材的第 1 篇。读完再看 [02-architecture-map.md](02-architecture-map.md) 建立代码地图，然后进 [03-curriculum-roadmap.md](03-curriculum-roadmap.md) 开始按课学习。
 > 本文所有事实均可在仓库内核对：标注 `(README)` 的见根目录 `README.md`，标注文件路径的是真实源码。
 
@@ -130,11 +132,11 @@ LinkForge 是一个**多租户短链 + 访问分析后端服务**：用户把一
 | 数据表 | 17 张业务表 + flyway_schema_history | V1–V15 迁移实测（V10 时点 13 张，V11–V15 新增 refresh_token、tenant_invitation、malicious_host、webhook_flush_state 4 张） |
 | Redis 键族 | 正缓存 / 空值缓存 / 限流滑窗 / 幂等键（含导入在途租约） + 2 个 pub/sub 频道 | application.yml 与 CacheBus 实测 |
 | 默认限流 | 注册 5/600s·IP、登录 5/600s·IP + 5/600s·账号、refresh/logout/接受邀请 5/600s·IP、创建 30/60s·用户、导入 5/60s·用户、跳转 300/60s·IP、API Key 120/分钟+10000/日 | application.yml 默认值（env 可覆盖） |
-| 性能 | 现存数字是 Windows 历史实测（2026-10-24，固定窗口时期），不代表当前 tip，Linux bench 未跑 | README 页头声明 |
+| 性能 | 该冻结时点参考 2026-10-24 的 Windows 固定窗口样本。春招另有 Linux 同机对照 | README 页头声明 |
 
 ## 10. 性能数字的正确姿势
 
-仓库里的压测数字（health 888 QPS、13→276 QPS 等）是 **Windows 历史实测**（2026-10-24，固定窗口限流时期），不代表当前版本，也不是 Linux 性能；B10 Linux bench 未跑。本教材引用任何数字都会带着这个口径。教学上会讲**为什么**慢（同步明细写、每请求读行）和这些取舍换来了什么，而不是背数字。
+仓库里的压测数字（health 888 QPS、13→276 QPS 等）是 **Windows 历史实测**（2026-10-24，固定窗口限流时期），对应当时的环境和代码。B10 已在春招 T01/T13 完成，见[Linux 同机对照](../bench.md#2027-春招--同机跳转对照)。本教材引用任何数字都会带着这个口径。教学上会讲**为什么**慢（同步明细写、每请求读行）和这些取舍换来了什么，而不是背数字。
 
 ## 10. 初学者常见问题速答
 

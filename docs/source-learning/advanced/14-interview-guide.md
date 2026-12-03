@@ -1,5 +1,7 @@
 # 专题 14 · 项目面试讲解指南
 
+> 以下话术保留 v3.0.0 冻结时点。2027 春招用[三分钟讲稿](../../demo-talk.md#2027-春招短讲--3-分钟讲清一个案例)、[简历短版](../../resume.md#2027-春招投递短版)与[Linux 同机对照](../../bench.md#2027-春招--同机跳转对照)。
+
 > 本教材前 13 个专题教你「读懂这个项目」，专题 15–17 补上 3.0.0 的新机制，本专题教你「讲出这个项目」。素材只有四个来源：`docs/demo-talk.md`（面试 Demo 五步与现场话术，v3.0.0 冻结版）、`docs/resume.md`（v3.0.0 冻结口径的简历稿）、docs/progress.md 决策日志（真实取舍案例）、各模块课的「为什么这样设计」节。所有口径与 [专题 13](13-performance-and-consistency.md)、[专题 15](15-auth-sessions-and-teams.md)、[专题 16](16-link-power-features.md)、[专题 17](17-correctness-waves.md) 完全一致：不报当前 QPS、数字带时期、边界主动说。docs/learning/91-interview-project.md 是旧版面试资料，其追问结构有参考价值，但数字是 v2.0.0 时代口径，引用时以本专题为准（第 6 节有对照）。
 
 ## 1. 一分钟版（电梯陈述）

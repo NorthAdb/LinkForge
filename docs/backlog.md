@@ -1,21 +1,20 @@
 # LinkForge 待办与后续（Backlog）
 
-> 集中登记**未做**的事项。来源是 progress 各轮记录、README 的诚实边界，以及 2026-11-08 的冻结决定。
-> **v3.0.0 已功能冻结**（产品祖先 `3f545cc`，复审 PASS_WITH_NITS，508/508，Flyway V1–V15）。2027 春招另行排期，见下节。
+> 本页登记仍开放的事项及历轮关闭记录。2026-11-08 的 v3.0.0 冻结和审计结论保留在各自时点。
 
-## 2027 春招开发排期
+## 2027 春招交付后待办
 
-已选定 4–6 周方案。并发停用、消息退回、分桶修复、预览、版本发布和点击对账等工作按[开发任务书](source-learning/2027-spring-review/development-plan.md)跟踪。下表是 3.0.0 冻结时的登记，其中 B10 已按 T01/T13 复测，见性能报告，建链幂等列为 P2 选做。完成状态以实现提交和验收记录回填。
+T01–T15 已验收。B10 随 T01/T13 完成 Linux 同负载复测。三项 P2 仍登记：MySQL 8.4 LTS 迁移、CSV 与回补公平性、建链幂等或 Webhook 切换竞争。[任务和 CI](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证) · [性能记录](bench.md#2027-春招--同机跳转对照)
 
 ## 3.0.0 冻结时接受的披露
 
-这三件不阻塞冻结，文档里保持这句，不改写成已完成：
+以下是当时接受的披露。春招控制台已补作完整浏览器走查，覆盖范围见[第五批验收](source-learning/2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查)。
 
-1. 控制台与 M6 的真实浏览器没有手点。证据是 Node 合同测试和 HTTP 集成。
+1. 冻结当时控制台与 M6 的证据来自 Node 契约和 HTTP 集成。
 2. CSV 导入不宣称进程崩溃恰好一次。并发同文件不翻倍；中断靠租约 TTL 后再跑。
 3. `DimBreakdownIT` 历史上偶发不稳（运维项 #13）。复审当轮是绿的。
 
-## 功能登记（冻结；需萧北明确指令才开）
+## 功能登记
 
 | # | 事项 | 说明 | 来源 |
 |---|------|------|------|
@@ -39,7 +38,7 @@
 | # | 事项 | 说明 | 来源 |
 |---|------|------|------|
 | 10 | Webhook SSRF 残余 | DNS rebinding（校验与连接两次解析的 TOCTOU）**已随 C4 闭环 ✅**（投递时一次解析 + 全 IP 校验 + 连接钉死保 Host/SNI，见 `docs/progress.md` C4 章）；端口白名单、出口代理隔离仍开 | B 波 2 诚实限制；C4 收口 |
-| 12 | README 静态徽章会腐化 | 例数或版本变了要手改徽章。v2.0 复审起的同步记录：307 → 315 → 319 → 335 → 366 → 440 → 472 → 508。3.0.0 冻结把 release 徽章改为 v3.0.0，测试徽章保持 508（226+280+2） | v2.0 复审 |
+| 12 | README 静态徽章会腐化 | 历史上需要更新写死的测试数。当前 README 使用 CI 状态徽章，测试数随具体提交和 CI 记录 | v2.0 复审 |
 | 13 | `DimBreakdownIT` 间歇失败（flaky） | 症状：`breakdownBucketsDeviceAndRefererHost` 期望 device 分桶 `unknown`、偶发读到 `bot`——点击事件异步消费未落齐时断言分桶内容，属等待信号不充分。批次 1 已修过一版（改等分桶数据本身，不再拿 totalClicks 当同步信号），仍未根除：2026-11-08 在 `13de6ec` 的同提交双跑中一红一绿（push 跑绿、PR 跑红），其余轮次全绿。加固方向：断言前按本用例的点击特征等待目标分桶行齐备（或给用例独立的 code 前缀隔离数据），单独小批处理，不并入功能批次 | 批次 2 收尾对账 |
 
 ## 已做的运维项（当时未单独发版，能力在 v3.0.0 里）
@@ -64,7 +63,7 @@
 >
 > C4 闭环备注（2026-11-01）：**Webhook SSRF 的 DNS rebinding 段已随 C4 闭环**（`feat/deepen-c4-ssrf-rebinding-drills`——投递时一次解析 + 全 IP 校验 + 连接钉死，故障演练与 C3 审计修复并入，见 `docs/progress.md` C4 章）；#10 余下端口白名单/出口代理仍开。#1（B10）/ #6（Geo）不受影响，仍开放。
 >
-> C5 闭环备注（2026-11-01）：**C4-S1/N1/N2/N3 已随 C5 闭环**（`feat/deepen-c5-closeout`——点击记账 fail-open：主链路 302 不依赖 Redis / 点击写 / Webhook 任一侧写成功，fault-drill mysql-ro 主探针改 GET 302；C4 章 main tip 记账行、absent fail-open meter、Compose 手验证据入档，见 `docs/progress.md` C5 章）。**当时的功能冻结声明（后来按指令解冻，现行冻结是 v3.0.0）**：C5 审计通过后曾不再开产品能力轮；#1（B10）/ #6（Geo）/ 端口白名单 / 出口代理仍开，但「无萧北指令不开」。
+> C5 闭环备注（2026-11-01）：**C4-S1/N1/N2/N3 已随 C5 闭环**（`feat/deepen-c5-closeout`——点击记账 fail-open：主链路 302 不依赖 Redis / 点击写 / Webhook 任一侧写成功，fault-drill mysql-ro 主探针改 GET 302；C4 章 main tip 记账行、absent fail-open meter、Compose 手验证据入档，见 `docs/progress.md` C5 章）。**当时的功能冻结声明（后来按指令解冻）**：C5 审计通过后曾不再开产品能力轮；#1（B10）/ #6（Geo）/ 端口白名单 / 出口代理仍开，但「无萧北指令不开」。
 >
 > 解冻批次闭环备注（2026-11-07/08）：冻结后经运营者指令开两批并已全部合入 main。**批次 1（审计修复，PR #5）**：登录双桶限流 + 失败时序恒定、stats 窗口口径统一、Webhook 聚合冲刷改快照行删除、Outbox 状态守卫、链接 update 单事务、BizException 拆 httpStatus/code + cause 构造。**批次 2（认证重构 + 团队协作，PR #7 + #10）**：access 1h + refresh 30 天轮换/重用检测（V11、`token_version` 即时撤销、过滤器每请求回查用户状态、改密/登出全家桶、控制台静默刷新）；邀请制加入 + ADMIN/MEMBER 成员管理 + 最后 ADMIN 护栏 + 管理员重置密码（V12）。两批收尾各做了一次文档对账（PR #6 与本轮）。测试 319 → 366。#1（B10）/ #6（Geo）仍开放、仍「无指令不开」；新增运维项 #13（DimBreakdownIT flaky）。
 >

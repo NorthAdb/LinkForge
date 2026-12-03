@@ -1,5 +1,7 @@
 # 10.1 拓扑与确认机制：六个 AMQP bean、correlated confirm 与 mandatory returns
 
+> 原拓扑说明按教材基线保留。当前 correlated confirm 与 mandatory return 的终态和重试契约见[春招验收](../../2027-spring-review/batch-1-evidence.md#t03--回写语义)。
+
 > 本课回答一个问题：LinkForge 把一条点击事件从进程送进 RabbitMQ，靠什么保证「broker 说收了，才算发了」？为什么除了 confirm 还要配 mandatory returns 和 5 秒超时？看完本课，`RabbitMqConfig` 的 63 行你应该每一行都能说出用途。
 
 ## 1. 本节学习目标

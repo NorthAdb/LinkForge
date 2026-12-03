@@ -1,5 +1,7 @@
 # 15.2 Maven 与 CI：surefire/failsafe 分工、时区 fork 与 GitHub Actions
 
+> 原测试数与流程按教材基线保留。春招各批 CI、主线和性能作业见[春招验收](../../2027-spring-review/development-plan.md#交付状态与合并验证)。
+
 > 15.1 讲了测试怎么写，这一课讲测试怎么被编排。四个主题：Maven 生命周期里两套测试插件的分工与 `pom.xml:219-249` 的 failsafe 双执行（含把 JVM 钉到 Asia/Shanghai 的时区 fork）；`build-info` goal 如何让 OpenAPI 版本以 pom 为单一事实源；一段真实的依赖仲裁案例（commons-lang3 强升与 Testcontainers 2.0.5）；以及 24 行的 GitHub Actions 工作流与它的缓存键设计。读完你应能解释「为什么本地 `-DskipITs` 不算撒谎」。
 
 ## 1. 本节学习目标
