@@ -240,6 +240,14 @@ prod_smoke() {
   assert_sql "SELECT variant,COUNT(*) FROM lf_click_log WHERE link_id=$link_id GROUP BY variant,BINARY variant ORDER BY BINARY variant" $'A\t2\na\t3'
   assert_sql "SELECT dim_value,clicks FROM lf_click_dim_daily WHERE link_id=$link_id AND dim_type='variant' ORDER BY BINARY dim_value" $'A\t2\na\t3'
   driver variant-report "$code"
+
+  local original retry
+  original=$(driver create-idempotent)
+  docker stop "$redis" >/dev/null
+  retry=$(driver create-idempotent)
+  [[ "$original" == "$retry" ]] || { echo 'Lost the committed create result with Redis stopped' >&2; return 1; }
+  assert_sql "SELECT COUNT(*) FROM lf_short_link WHERE original_url='https://example.com/prod-idempotency'" 1
+  echo 'IDEMPOTENT CREATE OK redis=stopped rows=1'
   echo "PROD SMOKE OK"
 }
 

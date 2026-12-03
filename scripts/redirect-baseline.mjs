@@ -40,9 +40,10 @@ async function measureEndpoints() {
 }
 
 
-async function api(path, data, token) {
+async function api(path, data, token, idempotencyKey) {
   const headers = token ? { authorization: `Bearer ${token}` } : {};
   if (data) headers['content-type'] = 'application/json';
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
   const response = await fetch(base + path, {
     method: data ? 'POST' : 'GET',
     headers,
@@ -66,6 +67,11 @@ if (action === 'create') {
   const link = await api('/api/links', { originalUrl: location }, await login());
   assert.ok(link.code);
   console.log(link.code);
+} else if (action === 'create-idempotent') {
+  const link = await api('/api/links', { originalUrl: 'https://example.com/prod-idempotency' },
+    await login(), 'prod-idempotency');
+  assert.ok(link.code);
+  console.log(JSON.stringify(link));
 } else if (action === 'create-variants') {
   const variants = ['A', 'a'].map((key, index) => ({
     key, url: `https://example.com/variant-${index}`, weight: 1
