@@ -1,5 +1,7 @@
 # 15.3 Compose 与故障演练：五个 service、四个演练脚本与 prod 收紧
 
+> 文中的 Redis SETNX 与结算描述对应教材基线。单条建链已改为 MySQL 同事务持久化幂等结果。当前行为见[春招 P2 验收](../../2027-spring-review/p2-create-idempotency-evidence.md)。
+
 > 原 Compose 和演练按教材基线保留。当前默认镜像迁移及干净 Linux 复跑见[春招验收](../../2027-spring-review/batch-5-evidence.md)。
 
 > 全课程收官课。这一课从测试转向运维现场：`docker-compose.yml` 的五个 service 各管什么、为什么观测栈的端口只绑 127.0.0.1；MySQL 数据卷第一次初始化埋下的口令坑；四个演练脚本（smoke、mq-drill、outbox-drill、fault-drill）如何把模块 8 到 13 的降级设计变成一条条可跑的断言；`migrate.sh` 如何包装 Flyway；prod profile 用哪三层开关一键收紧。读完你应能在自己机器上跑通一次 fault-drill 并读懂每一行 PASS。

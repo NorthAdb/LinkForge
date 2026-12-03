@@ -15,6 +15,8 @@
 
 业务追问用两个操作会话讲 409 和刷新后的决定。中间件追问用解除绑定、重试、恢复和原 eventId 重放的记录。双 Relay 接管实测两份 Broker 消息对应一次聚合。讲性能时引用 Linux 同机报告里的版本、并发和延迟区间。[故障演练](source-learning/2027-spring-review/batch-4-evidence.md#t12--双-relay-恢复与积压告警) · [同机对照](bench.md#2027-春招--同机跳转对照) · [岗位的侧重点](source-learning/2027-spring-review/round-3-jobs.md)
 
+如果被问到写请求超时后的重试，展示同一个 `Idempotency-Key` 的两条对照。旧版提交后丢了 Redis 结果，第二次请求拿到另一个短码。新版双实例并发只建一条，Redis 停服后还能从 MySQL 取回原响应。再换一个请求体展示 409。[建链幂等证据](source-learning/2027-spring-review/p2-create-idempotency-evidence.md)
+
 ## 冻结版完整功能演示（默认 12 分钟）
 
 以下是历史长版。当前 Linux 与 Chromium 入口见第五批。[干净环境走查](source-learning/2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查)

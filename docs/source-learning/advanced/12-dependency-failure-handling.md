@@ -1,5 +1,7 @@
 # 专题 12 · 依赖故障处理总表
 
+> 文中的 Redis SETNX 与结算描述对应教材基线。单条建链已改为 MySQL 同事务持久化幂等结果。当前行为见[春招 P2 验收](../2027-spring-review/p2-create-idempotency-evidence.md)。
+
 > 前面各专题分别讲过一处 fail-open：专题 4 的跳转链、专题 5 的 L2、专题 8 的消费回滚、专题 11 的投递退避。本专题把所有依赖故障的处理收进一张总表：Redis 停机时每个组件各走到哪行、留下哪个指标；MySQL 全挂与只读的 500 与 302 之别；RabbitMQ 停机时 outbox 停积而 302 不动；webhook 端点挂掉时的退避与 FAILED。最后对照 fault-drill.sh 三段的 PASS 口径，把「代码应该这样」变成「这台机器上此刻确实这样」。
 
 > **3.0.0 口径注**：本专题的 ShortLinkService 行号已按现行版本（1,503 行）逐处更新。3.0.0 新增两类故障语义已补入第 5 节节点七与第 7 节总表：认证存储（用户行/Key 行回查）故障时两个认证过滤器 fail-closed 回稳定 503（S/N 波 S4-5）；CSV 导入的在途租约在 Redis 故障时 fail-open 无租约执行（审计 M5）。

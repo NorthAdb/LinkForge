@@ -1,8 +1,10 @@
 # 专题 2 · 创建短链全链路
 
+> 文中的 Redis SETNX 与结算描述对应教材基线。单条建链已改为 MySQL 同事务持久化幂等结果。当前行为见[春招 P2 验收](../2027-spring-review/p2-create-idempotency-evidence.md)。
+
 > 模块课 6.2 把 create 与 doCreate 逐段讲完了。本专题把一次 POST /api/links 从 HTTP 入口拉到响应出口，重点补三件模块课没串起来的事：安全层怎么把请求送到 create 门口、创建写的那些缓存与 Bloom 如何被跳转链路（专题 4）消费、以及每个失败分支的副作用边界在哪里。
 
-> **3.0.0 口径注**：本专题正文写于 v2.0.0 口径，行号为当时基线位置（现行 `create` 在 `ShortLinkService.java:140` 起）。批次 3b 与审计 M4 把幂等契约深化了三处，正文相应段落已逐处修订：(1) 已结算的重放判定**先于限流**（重放不再烧 create 配额）；(2) 结算值是 `v3:<create-v2 指纹>:<code>` 信封，指纹含访问密码的 HMAC，同键异体（含密码不同）→ 409 `IDEMPOTENCY_KEY_REUSED`，旧信封对带密码重试 fail-closed；(3) CSV 导入自 3b 起**认** Idempotency-Key 且有在途租约（M5）。完整机制见 [专题 16](16-link-power-features.md) 节点六至八与 [6.2 课](../modules/06-short-link/02-create-flow.md)。
+> **3.0.0 口径注**：本专题正文写于 v2.0.0 口径，行号为当时基线位置（3.0.0 标签的 `create` 在 `ShortLinkService.java:140` 起）。批次 3b 与审计 M4 把幂等契约深化了三处，正文相应段落已逐处修订：(1) 已结算的重放判定**先于限流**（重放不再烧 create 配额）；(2) 结算值是 `v3:<create-v2 指纹>:<code>` 信封，指纹含访问密码的 HMAC，同键异体（含密码不同）→ 409 `IDEMPOTENCY_KEY_REUSED`，旧信封对带密码重试 fail-closed；(3) CSV 导入自 3b 起**认** Idempotency-Key 且有在途租约（M5）。完整机制见 [专题 16](16-link-power-features.md) 节点六至八与 [6.2 课](../modules/06-short-link/02-create-flow.md)。
 
 ## 1. 业务背景：全项目唯一的一条写入口
 

@@ -4,7 +4,7 @@
 
 ## 2027 春招交付后待办
 
-T01–T15 已验收。B10 随 T01/T13 完成 Linux 同负载复测。三项 P2 仍登记：MySQL 8.4 LTS 迁移、CSV 与回补公平性、建链幂等或 Webhook 切换竞争。[任务和 CI](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证) · [性能记录](bench.md#2027-春招--同机跳转对照)
+T01–T15 已验收。B10 随 T01/T13 完成 Linux 同负载复测。P2 的单条建链幂等已验收。MySQL 8.4 LTS 迁移、CSV 与回补公平性、Webhook 切换竞争仍登记。[任务和 CI](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证) · [性能记录](bench.md#2027-春招--同机跳转对照)
 
 ## 3.0.0 冻结时接受的披露
 
@@ -28,7 +28,7 @@ T01–T15 已验收。B10 随 T01/T13 完成 Linux 同负载复测。三项 P2 �
 | 8 | 云公网部署 | prod profile 已备好收紧开关；D5=本地 Compose。上云再议，不是 3.0.0 的承诺 | D5 |
 | 16 | 成员管理控制台 | 邀请、成员、改角色、重置的 API 已在。UI 未做，登记不排期 | 3.0.0 冻结 |
 | 17 | feed 剩余上限 | 字节/条数上限、流式落库、标签级查找。逐跳重定向校验已砍掉 | 3.0.0 冻结 |
-| 18 | 创建幂等 owner CAS | 并发首创仍可能双执行，唯一索引兜底。不宣称同 key 只执行一次 | 3.0.0 冻结 |
+| ~~18~~ | ~~单条建链幂等~~ | P2 改用 MySQL 同事务保存幂等结果，覆盖提交后重试与双实例并发。[验收](source-learning/2027-spring-review/p2-create-idempotency-evidence.md) | 3.0.0 冻结，春招 P2 闭环 |
 | 19 | API Key retention | 缺「从未使用」时间戳。登记，不排期 | 3.0.0 冻结 |
 | 20 | 短码防枚举及其他 P2 | keyed permutation、实时点击流、UTM 构建器、Bot 过滤扩展、QR 定制扩展。登记，不排期 | 3.0.0 冻结 |
 | 21 | 独立前端 SPA | **砍掉**。维持单文件控制台 | 3.0.0 冻结 |

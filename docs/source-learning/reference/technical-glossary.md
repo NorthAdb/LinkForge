@@ -1,5 +1,7 @@
 # 技术术语表（Technical Glossary）
 
+> 春招 P2 的单条建链幂等已迁入 MySQL。下文 Redis SETNX 是旧版术语示例，当前契约见[春招 P2 验收](../2027-spring-review/p2-create-idempotency-evidence.md)。
+
 > 组织方式：A 通用后端术语（是什么 / 本项目实例 / 去哪课）、B 本项目专有概念、C 缩写表。
 > 行号口径：基线 `911640c`（调查）→ `01f0b5a`（docs-only，schema 与源码未变）。未实测的行号标「推断」。
 > 术语在课程里首次出现时都会就地解释，本表用于跳读时快速回查。课程清单见 [03-curriculum-roadmap.md](../03-curriculum-roadmap.md)。

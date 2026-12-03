@@ -14,6 +14,8 @@
 
 - 在隔离 Linux 环境复演双 Relay 的已确认未回写故障，两次 Broker 投递只聚合一次。完成 RabbitMQ 3.13.7 → 4.2.9 → 4.4.1 迁移与旧版冷恢复，按稳定事件 ID 核对升级、重试与恢复账本。[双 Relay 与观测](source-learning/2027-spring-review/batch-4-evidence.md) · [迁移与恢复](source-learning/2027-spring-review/batch-5-evidence.md)
 
+- 将单条建链的幂等结果和短链纳入同一个 MySQL 事务。用 HTTP 集成测试复核提交后重试、双实例同键只建一条及同键异体 409，并在隔离 Linux 停止 Redis 后复核原响应重放。[建链幂等验收](source-learning/2027-spring-review/p2-create-idempotency-evidence.md)
+
 ## v3.0.0 冻结版素材库
 
 **LinkForge｜多租户短链与点击分析** · 个人项目 · 自研骨架（不是开源短链换皮）

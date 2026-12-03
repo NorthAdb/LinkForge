@@ -1,5 +1,7 @@
 # 6.2 创建短链全流程：create → doCreate 两层拆解
 
+> 文中的 Redis SETNX 与结算描述对应教材基线。单条建链已改为 MySQL 同事务持久化幂等结果。当前行为见[春招 P2 验收](../../2027-spring-review/p2-create-idempotency-evidence.md)。
+
 > 本课回答一个问题：POST /api/links 从进门到返回短码，中间经过哪些闸门？同一个 Idempotency-Key 发两次，为什么只会造出一条链？
 
 ## 1. 本节学习目标
