@@ -131,6 +131,7 @@ public class ShortLinkService {
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
     private final ImportIdempotencyLease importLease;
     private final LinkVersionHistory versionHistory;
+    private final LinkCreateIdempotency createIdempotency;
 
     private final ScheduledExecutorService evictor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "cache-evictor");
@@ -145,21 +146,51 @@ public class ShortLinkService {
 
     public CreateShortLinkResponse create(CreateShortLinkRequest request, String idempotencyKey) {
         AuthUser user = requireUser();
-        LinkForgeProperties.RateLimit rl = properties.getRateLimit();
-        boolean keyed = idempotencyKey != null && !idempotencyKey.isBlank();
-        String idemKey = keyed ? rl.getKeyPrefix() + "idem:" + user.getUserId() + ":" + idempotencyKey : null;
-        String fingerprint = keyed ? createFingerprint(request) : null;
-        if (keyed) {
-            // Batch 3b: a settled key is answered BEFORE the create bucket is
-            // touched — a replay no longer burns create quota (audit low item),
-            // and a body mismatch is a 409 here instead of a silent replay of
-            // the first link. A miss falls through to the normal path below.
-            CreateShortLinkResponse replayed = replayIdempotentCreate(idemKey, user, request, fingerprint);
-            if (replayed != null) {
-                rejectSmuggledAttribution(request.getUnknown());
-                return replayed;
-            }
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            enforceCreateRate(user);
+            rejectSmuggledAttribution(request.getUnknown());
+            return doCreate(request, user);
         }
+
+        rejectSmuggledAttribution(request.getUnknown());
+        String keyHash = sha256Hex(idempotencyKey);
+        String fingerprint = createFingerprint(request);
+        var committed = createIdempotency.find(user, keyHash);
+        if (committed != null) {
+            return replayCreateResult(committed, fingerprint);
+        }
+
+        String legacyKey = properties.getRateLimit().getKeyPrefix() + "idem:" + user.getUserId() + ":" + idempotencyKey;
+        CreateShortLinkResponse legacy = replayLegacyCreate(legacyKey, user, request, fingerprint);
+        if (legacy != null) {
+            return legacy;
+        }
+
+        CreateAttempt attempt = transactionTemplate.execute(status -> {
+            var concurrent = createIdempotency.lock(user, keyHash);
+            if (concurrent != null) {
+                return new CreateAttempt(replayCreateResult(concurrent, fingerprint), false);
+            }
+            enforceCreateRate(user);
+            CreateShortLinkResponse response = insertLink(prepareCreate(request, user));
+            createIdempotency.complete(user, keyHash, fingerprint, response,
+                    Math.max(1, properties.getRateLimit().getIdempotencyTtlSeconds()));
+            return new CreateAttempt(response, true);
+        });
+        return attempt.created() ? publishCreatedLink(attempt.response()) : attempt.response();
+    }
+
+    private record CreateAttempt(CreateShortLinkResponse response, boolean created) {}
+
+    private static CreateShortLinkResponse replayCreateResult(LinkCreateIdempotency.Result result, String fingerprint) {
+        if (!result.fingerprint().equals(fingerprint)) {
+            throw idempotencyReused();
+        }
+        return result.response();
+    }
+
+    private void enforceCreateRate(AuthUser user) {
+        LinkForgeProperties.RateLimit rl = properties.getRateLimit();
         RateLimitDecision decision = rateLimiter.acquire(
                 RateLimitKeys.sw(rl.getKeyPrefix(), "create:user:" + user.getUserId()),
                 rl.getCreateMax(), rl.getCreateWindowSeconds());
@@ -167,43 +198,11 @@ public class ShortLinkService {
             meterRegistry.counter("linkforge.ratelimit.rejected", "entry", "create").increment();
             throw new RateLimitedException(decision.retryAfterSeconds());
         }
-
-        rejectSmuggledAttribution(request.getUnknown());
-        if (keyed) {
-            /**
-             * D-C4-16 fail-open: with Redis down the pending lease cannot be taken, so
-             * the acquire is treated as won — two concurrent same-key creates can both
-             * run during an outage, which beats hard-failing every link write.
-             */
-            boolean acquired;
-            try {
-                acquired = Boolean.TRUE.equals(stringRedisTemplate.opsForValue()
-                        .setIfAbsent(idemKey, "pending", Duration.ofSeconds(5)));
-            } catch (Exception ex) {
-                log.warn("idempotency acquire failed for {}: {}", idemKey, ex.getMessage());
-                meterRegistry.counter("linkforge.cache.failopen", "op", "idem_acquire").increment();
-                acquired = true;
-            }
-            if (acquired) {
-                return doCreate(request, user, idemKey, fingerprint);
-            }
-            for (int i = 0; i < 10; i++) {
-                sleepQuietly(200);
-                CreateShortLinkResponse resolved = replayIdempotentCreate(idemKey, user, request, fingerprint);
-                if (resolved != null) {
-                    return resolved;
-                }
-            }
-            // The winner has not settled its code; forcing a second create could mint
-            // two links under one Idempotency-Key, so the caller retries instead.
-            throw new BizException(503, "idempotent create still in progress, retry later");
-        }
-        return doCreate(request, user, null, null);
     }
 
     /**
-     * Returns the previously created link for an idempotency key, or null when the key
-     * holds no settled code. A code owned by a different user is treated as a miss.
+     * Reads a pre-upgrade Redis result while the original key has not expired.
+     * A code owned by a different user is treated as a miss.
      *
      * <p>Settled value formats, oldest first: a pre-3b plain code (no
      * fingerprint); batch 3b {@code v2:<create-v1 fingerprint>:<code>}; audit
@@ -216,19 +215,22 @@ public class ShortLinkService {
      * still verified against the legacy fingerprint and replays on a match.
      * Legacy values age out with the 24h TTL.
      */
-    private CreateShortLinkResponse replayIdempotentCreate(String idemKey, AuthUser user,
-                                                           CreateShortLinkRequest request, String fingerprint) {
+    private CreateShortLinkResponse replayLegacyCreate(String idemKey, AuthUser user,
+                                                        CreateShortLinkRequest request, String fingerprint) {
         String settled;
         try {
             settled = stringRedisTemplate.opsForValue().get(idemKey);
         } catch (Exception ex) {
-            // fail-open (D-C4-16): an unreadable key replays nothing, so the create proceeds
-            log.warn("idempotency replay read failed for {}: {}", idemKey, ex.getMessage());
+            // Durable records have already been checked. Redis is only an upgrade fallback.
+            log.warn("legacy create idempotency lookup failed for user {}", user.getUserId());
             meterRegistry.counter("linkforge.cache.failopen", "op", "idem_get").increment();
             return null;
         }
-        if (settled == null || settled.isBlank() || "pending".equals(settled)) {
+        if (settled == null || settled.isBlank()) {
             return null;
+        }
+        if ("pending".equals(settled)) {
+            throw new BizException(503, "idempotent create still in progress, retry later");
         }
         boolean passwordRequest = hasAccessPassword(request);
         String code = settled;
@@ -237,7 +239,7 @@ public class ShortLinkService {
             if (split > 3) {
                 String storedFingerprint = settled.substring(3, split);
                 code = settled.substring(split + 1);
-                if (fingerprint != null && !storedFingerprint.equals(fingerprint)) {
+                if (!storedFingerprint.equals(fingerprint)) {
                     throw idempotencyReused();
                 }
             }
@@ -287,7 +289,7 @@ public class ShortLinkService {
      * the password contributes its HMAC-SHA256 under the configured pepper
      * ({@code linkforge.idempotency.pepper}): two requests whose passwords
      * differ now fingerprint differently, while the plaintext — and any bare
-     * hash of a low-entropy password — never enters the fingerprint or Redis.
+     * hash of a low-entropy password — never enters the fingerprint or persisted result.
      * An absent password contributes the null marker, so set-vs-unset always
      * differs.
      *
@@ -310,7 +312,7 @@ public class ShortLinkService {
     /**
      * The batch-3b {@code create-v1} fingerprint, kept verbatim: settled
      * {@code v2:} values still in Redis (24h TTL) are verified against it for
-     * password-free retries (see {@link #replayIdempotentCreate}).
+     * password-free retries (see {@link #replayLegacyCreate}).
      */
     private static String createLegacyFingerprint(CreateShortLinkRequest request) {
         StringBuilder sb = new StringBuilder("create-v1");
@@ -391,8 +393,15 @@ public class ShortLinkService {
         }
     }
 
-    private CreateShortLinkResponse doCreate(CreateShortLinkRequest request, AuthUser user,
-                                             String idemKey, String fingerprint) {
+    private CreateShortLinkResponse doCreate(CreateShortLinkRequest request, AuthUser user) {
+        PreparedCreate prepared = prepareCreate(request, user);
+        CreateShortLinkResponse response = transactionTemplate.execute(status -> insertLink(prepared));
+        return publishCreatedLink(response);
+    }
+
+    private record PreparedCreate(ShortLink link, String customCode, List<LinkVariant> variants) {}
+
+    private PreparedCreate prepareCreate(CreateShortLinkRequest request, AuthUser user) {
         String url = mergeUtm(request.getOriginalUrl().trim(), UtmMerger.canonical(request.getUtmSource(),
                 request.getUtmMedium(), request.getUtmCampaign(), request.getUtmTerm(), request.getUtmContent()));
         LinkValidations.requireHttpUrl(url);
@@ -424,67 +433,54 @@ public class ShortLinkService {
         link.setUpdatedAt(LocalDateTime.now());
         link.setAccessPasswordHash(passwordHash);
 
-        // uk_code is the concurrency backstop. A taken custom code is a 409; random
-        // codes regenerate on collision instead of failing the request.
-        // C3-S1: the link row and its variants commit atomically — a variants failure
-        // rolls the link back too, and the Bloom/cache/idem tail below only runs after
-        // the commit. The DuplicateKeyException catch is safe inside the transaction:
-        // InnoDB rolls back only the failed statement, so the retry loop can continue.
-        transactionTemplate.executeWithoutResult(status -> {
-            boolean inserted = false;
-            if (customCode != null && !customCode.isEmpty()) {
-                link.setCode(customCode);
+        return new PreparedCreate(link, customCode, variants);
+    }
+
+    private CreateShortLinkResponse insertLink(PreparedCreate prepared) {
+        ShortLink link = prepared.link();
+        String customCode = prepared.customCode();
+        List<LinkVariant> variants = prepared.variants();
+        // uk_code guards the short-code namespace. InnoDB rolls back just a duplicate
+        // INSERT statement, so random-code collisions can retry inside this transaction.
+        boolean inserted = false;
+        if (customCode != null && !customCode.isEmpty()) {
+            link.setCode(customCode);
+            try {
+                shortLinkMapper.insert(link);
+                inserted = true;
+            } catch (DuplicateKeyException ex) {
+                throw new BizException(409, "code already exists");
+            }
+        } else {
+            for (int attempt = 0; attempt < CODE_ATTEMPTS && !inserted; attempt++) {
+                link.setCode(ShortCodes.randomCode(properties.getShortLink().getCodeLength()));
                 try {
                     shortLinkMapper.insert(link);
                     inserted = true;
                 } catch (DuplicateKeyException ex) {
-                    throw new BizException(409, "code already exists");
+                    log.info("short code collision on {}, retrying (attempt {})", link.getCode(), attempt + 1);
                 }
-            } else {
-                for (int attempt = 0; attempt < CODE_ATTEMPTS && !inserted; attempt++) {
-                    link.setCode(ShortCodes.randomCode(properties.getShortLink().getCodeLength()));
-                    try {
-                        shortLinkMapper.insert(link);
-                        inserted = true;
-                    } catch (DuplicateKeyException ex) {
-                        log.info("short code collision on {}, retrying (attempt {})", link.getCode(), attempt + 1);
-                    }
-                }
-            }
-            if (!inserted) {
-                throw new BizException("failed to allocate short code");
-            }
-            if (!variants.isEmpty()) {
-                insertVariants(link, variants);
-            }
-            versionHistory.append(link, toViews(variants), user.getUserId(), Operation.CREATE, null);
-        });
-
-        codeBloom.put(link.getCode());
-        cacheBus.publishBloomPut(link.getCode());
-        clearAbsent(link.getCode());
-        cacheUrl(link.getCode(), url);
-        meterRegistry.counter("linkforge.links.created").increment();
-        if (idemKey != null) {
-            try {
-                // The settled value carries the request fingerprint so a later
-                // same-key/different-body request can be told apart from a true
-                // replay. Batch 3b wrote v2:<create-v1 fingerprint>:<code>;
-                // audit fix M4 writes v3:<create-v2 fingerprint>:<code> (the
-                // create-v2 fingerprint covers the password HMAC). See
-                // replayIdempotentCreate for how each format is read back.
-                String settledValue = fingerprint != null
-                        ? "v3:" + fingerprint + ":" + link.getCode() : link.getCode();
-                stringRedisTemplate.opsForValue().set(idemKey, settledValue,
-                        Duration.ofSeconds(properties.getRateLimit().getIdempotencyTtlSeconds()));
-            } catch (Exception ex) {
-                // fail-open (D-C4-16): the link is already committed; the key keeps its
-                // pending lease until TTL, so a same-key retry during the outage re-creates
-                log.warn("idempotency settle failed for {}: {}", idemKey, ex.getMessage());
-                meterRegistry.counter("linkforge.cache.failopen", "op", "idem_settle").increment();
             }
         }
-        return new CreateShortLinkResponse(link.getId(), link.getCode(), url, "/r/" + link.getCode());
+        if (!inserted) {
+            throw new BizException("failed to allocate short code");
+        }
+        if (!variants.isEmpty()) {
+            insertVariants(link, variants);
+        }
+        versionHistory.append(link, toViews(variants), link.getCreatedBy(), Operation.CREATE, null);
+        return new CreateShortLinkResponse(link.getId(), link.getCode(), link.getOriginalUrl(),
+                "/r/" + link.getCode());
+    }
+
+    private CreateShortLinkResponse publishCreatedLink(CreateShortLinkResponse response) {
+        String code = response.getCode();
+        codeBloom.put(code);
+        cacheBus.publishBloomPut(code);
+        clearAbsent(code);
+        cacheUrl(code, response.getOriginalUrl());
+        meterRegistry.counter("linkforge.links.created").increment();
+        return response;
     }
 
     public PageResponse<ShortLinkDetail> list(int page, int size, String keyword, String tag) {
@@ -662,7 +658,7 @@ public class ShortLinkService {
                     continue;
                 }
                 try {
-                    CreateShortLinkResponse created = doCreate(importRowRequest(row, columns), user, null, null);
+                    CreateShortLinkResponse created = doCreate(importRowRequest(row, columns), user);
                     successes.add(new ImportResponse.RowSuccess(row.fileLine(), created.getCode()));
                 } catch (BizException | DataIntegrityViolationException ex) {
                     failures.add(new ImportResponse.RowFailure(row.fileLine(), rowReason(ex)));
@@ -1548,14 +1544,6 @@ public class ShortLinkService {
                 log.warn("delayed cache clear failed for {}: {}", code, ex.getMessage());
             }
         }, STALE_WRITEBACK_CLEAR_MS, TimeUnit.MILLISECONDS);
-    }
-
-    private static void sleepQuietly(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     /** Single-link read views (detail and the update response) fill variants; list/table rows keep them null. */

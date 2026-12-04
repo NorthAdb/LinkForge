@@ -6,7 +6,7 @@
 ![MySQL · Redis · RabbitMQ](https://img.shields.io/badge/MySQL%20%C2%B7%20Redis%20%C2%B7%20RabbitMQ-8%20%C2%B7%207%20%C2%B7%204.4-informational)
 [![main CI](https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml?query=branch%3Amain)
 
-LinkForge 是多租户短链投放与点击分析服务。控制台支持规则预览、带版本的发布与回滚，访客按当前生效版本跳转，点击可按版本和变体查询。应用使用 Spring Boot 3.3.5、Java 17 和 Flyway V1–V20。发行包与 OpenAPI 版本来自 pom 的 build-info。旧 `v3.0.0` 冻结记录保留在版本历史。[开发任务与验收证据](docs/source-learning/2027-spring-review/development-plan.md)
+LinkForge 是多租户短链投放与点击分析服务。控制台支持规则预览、带版本的发布与回滚，访客按当前生效版本跳转，点击可按版本和变体查询。应用使用 Spring Boot 3.3.5、Java 17 和 Flyway V1–V21。发行包与 OpenAPI 版本来自 pom 的 build-info。旧 `v3.0.0` 冻结记录保留在版本历史。[开发任务与验收证据](docs/source-learning/2027-spring-review/development-plan.md)
 
 面向 2027 春招实习简历项目：用真实路径练 **MySQL / Redis / RabbitMQ / JWT**，业务壳是短链创建与 302 跳转。
 本仓库为**自研骨架**，不是对任何开源短链项目的换皮。每个模块都写明「诚实边界」——能做到什么、明确不做什么。
@@ -31,7 +31,7 @@ LinkForge 是多租户短链投放与点击分析服务。控制台支持规则�
 | 域 | 能力 | 模块章节 |
 |------|------|------|
 | 认证 | access 1 小时 + refresh 30 天轮换（重用即撤族）；IP + 账号双限流；邀请加入、ADMIN/MEMBER、最后 ADMIN 护栏；管理员重置会强制改密并撤销该成员全部 API Key | [认证与多租户](#认证与多租户) |
-| 短链 | CRUD、自定义短码（区分大小写）、过期/禁用、创建幂等（请求指纹防误用、重放不烧限流）、并发不撞码、CSV 导出、QR 物料 + 短时分享链、UTM 写时合并、**标签 + 关键词检索** | [短链管理](#短链管理)、[物料与投放](#物料与投放c1qr--utm) |
+| 短链 | CRUD、自定义短码（区分大小写）、过期/禁用、创建幂等（MySQL 同事务、重放不占限流）、并发不撞码、CSV 导出、QR 物料 + 短时分享链、UTM 写时合并、**标签 + 关键词检索** | [短链管理](#短链管理)、[物料与投放](#物料与投放c1qr--utm) |
 | 短链 | A/B 权重分流：一码多目标（≤10）。`matchRule`（设备/语言/时间窗）先收窄再抽签；拟合诊断在条件路由或窗口内改过配置时返回 `NOT_APPLICABLE`，不给失真结论 | [A/B 权重分流与批量导入](#ab-权重分流与批量导入c3) |
 | 短链 | 批量 CSV 导入：POST /api/links/import 同步 multipart ≤100 行，部分失败返回文件行号+原因，专用 import 限流 | [A/B 权重分流与批量导入](#ab-权重分流与批量导入c3) |
 | 规则 | 草稿预览、版本发布与回滚、点击版本归因 | [规则与版本 API](#规则发布预览与归因-api) |
@@ -41,9 +41,9 @@ LinkForge 是多租户短链投放与点击分析服务。控制台支持规则�
 | 安全 | BCrypt 密码短链（签名 cookie、先限流后校验）、本地域名名单门禁（BLOCK/WARN，可选 URLhaus 恶意域名 feed 同步，默认关）、非人点击不计 | [密码短链](#密码短链b3)、[域名门禁](#目标域名名单门禁b9)、[非人点击](#非人点击b2预取与预览-bot-照常-302-但不计) |
 | 开放 | API Key（哈希存储、USER/TENANT 双 scope）；点击 Webhook（HMAC、AES-256-GCM、SSRF 钉死）。聚合冲刷在单事务里分配单调 `flush_seq`，不因 eventId 撞车丢增量 | [开放能力](#开放能力b4-api-key--b5-webhook) |
 | 可观测 | 令牌守卫的 `/actuator/prometheus`、Grafana 自动 provision 看板、积压 gauge | [可观测](#可观测b1-prometheus--grafana) |
-| 工程 | Flyway V1–V20；CI 验证 Maven、Node 契约、Chromium 与纯 prod 发行包 | [测试与质量](#-测试与质量) |
+| 工程 | Flyway V1–V21；CI 验证 Maven、Node 契约、Chromium 与纯 prod 发行包 | [测试与质量](#-测试与质量) |
 
-**冻结后不做**（详见[待办](docs/backlog.md)，只登记、不排期）：成员管理控制台、feed 条数/字节上限、创建幂等的 owner CAS 租约、API Key retention、短码防枚举、实时点击流、Geo。**明确砍掉**：独立前端 SPA（维持单文件控制台）、重定向逐跳校验、熔断框架。AI / PostgreSQL / Supabase / 向量库、Spring Cloud / Seata / 多机房、云公网部署仍不在本仓库。B10 的复测见性能报告。
+**冻结后不做**（详见[待办](docs/backlog.md)，只登记、不排期）：成员管理控制台、feed 条数/字节上限、API Key retention、短码防枚举、实时点击流、Geo。**明确砍掉**：独立前端 SPA（维持单文件控制台）、重定向逐跳校验、熔断框架。AI / PostgreSQL / Supabase / 向量库、Spring Cloud / Seata / 多机房、云公网部署仍不在本仓库。B10 的复测见性能报告。
 
 ## 🚀 快速上手
 
@@ -303,8 +303,8 @@ flowchart LR
         ST[统计 · 版本归因 · 点击明细 · CSV]
         PROM[/actuator/prometheus 令牌守卫/]
     end
-    RD[(Redis\nL2 URL 缓存 · 空值缓存\n滑动窗口限流 · 幂等键)]
-    MY[(MySQL\nlf_short_link / lf_link_version / lf_click_log\nlf_outbox / lf_webhook_delivery\nlf_click_daily / dim_daily)]
+    RD[(Redis\nL2 URL 缓存 · 空值缓存\n滑动窗口限流 · CSV 导入幂等)]
+    MY[(MySQL\n短链 · 版本 · 建链幂等结果\n点击明细 · 日汇总 · 维度汇总\nOutbox · Webhook 投递)]
     MQ{{RabbitMQ 4.4.1\nclick.exchange}}
     RELAY[Outbox Relay\n确认且无退回后回写]
     CONS[Consumer\neventId 幂等]
@@ -388,7 +388,13 @@ flowchart LR
 
 **标签与检索（批次 3a）**：`tags` 是链接上的规范化标签集（小写、去重、单标签 `[a-z0-9_-]{1,32}`、最多 10 个），存单列逗号串（本量级不建关联表），更新三态与 variants 同款（不传=不动、空数组=清空）；列表/导出用 `tag` 整词筛选（子串不误命中）、`keyword` 子串检索，二者可组合。
 
-**缓存提示**：通过限流的访客请求读取主库当前状态和版本。写穿、失效广播与延迟清理维护缓存里的目标提示。缓存键 `linkforge:code:{code}`；幂等键 Redis 两段式（pending→`v3:<指纹v2>:<code>`）保留 24h，重放先于限流判定、指纹不一致 409（批次 3b）；**指纹含访问密码的 HMAC**（服务端 pepper，`LINKFORGE_IDEMPOTENCY_PEPPER`）——同 key 换密码不再静默重放旧链，存量无密码指纹遇带密码请求一律 409 fail-closed。**创建幂等的并发口径**：settle 之后的重放去重只覆盖**顺序重放**。同 key 的并发首创没有 owner 租约——`pending` 是 5 秒的尽力而为标记（无 owner 校验，Redis 故障即 fail-open）。两个并发请求仍可能都执行，最后由短码唯一索引兜底。带 owner 的 CAS 租约只登记在 backlog，3.0.0 不宣称「同 key 只执行一次」。CSV 导入是另一条合同：同 key 同文件的并发由 owner lease 互斥（同文件 `IN_PROGRESS`、异文件 `REUSED`）；进程在导入中途崩溃靠 TTL 过期后重跑，不宣称崩溃恰好一次。
+**缓存提示**。通过限流的访客请求读取主库当前状态和版本。写穿、失效广播与延迟清理维护缓存里的目标提示，缓存键为 `linkforge:code:{code}`。
+
+### 单条建链幂等
+
+`POST /api/links` 带 `Idempotency-Key` 时按租户和用户区分键。MySQL 同事务保存短链、初始路由快照和原创建结果。同键同体在窗口内重放原结果，链接后续编辑也保留原响应。双实例并发由唯一键和行锁协调，重放不占创建限流，同键异体返回 409 `IDEMPOTENCY_KEY_REUSED`。请求指纹继续包含访问密码的 HMAC。默认窗口为 24 小时，由 `LINKFORGE_IDEMPOTENCY_TTL_SECONDS` 配置。
+
+升级时先停止旧实例的建链写入，再启动带 V21 的实例。MySQL 未命中时仍可读取 Redis 中尚未过期的旧结果。切换期间保留旧 Redis 数据与密码指纹 pepper。旧 Redis 记录丢失时无法补推历史幂等键；V21 提交的结果在 Redis 停服时仍可重放。[并发与 Redis 停服验收](docs/source-learning/2027-spring-review/p2-create-idempotency-evidence.md)
 
 ### 规则发布、预览与归因 API
 
@@ -515,7 +521,7 @@ SELECT (SELECT COUNT(*) FROM lf_click_log) AS detail,
 - **同步处理一次返回**，面向 ≤100 行量级；**非异步任务/队列/进度查询**（诚实边界）
 - **解析**：自写 `CsvImportParser`，零新依赖（RFC4180 风格：引号、双引号转义、引号内逗号/换行、CRLF/LF/lone CR、BOM；全空行跳过）。表头最小必填列 `original_url`，可选 `title`/`custom_code`/`expire_at`/`access_password`/`utm_*`（小写蛇形，未知列忽略）
 - **结构性拒绝在任何写之前 400**：>256 KiB、空文件、缺 `original_url` 列、>100 数据行、未闭合引号；超出 `spring.servlet.multipart` 上限同样 400（`MaxUploadSizeExceededException` 专用 handler，不走 500 兜底）
-- **部分成功**：逐行走与单链创建**同一路径**（`doCreate`——幂等 settle、Bloom put、广播、absent 清除、缓存写穿全部复用，防校验漂移），行级失败记 `{row, reason}`，**row=文件行号**（表头=1，首个数据行=2），成功行保留；响应 `{successCount, failureCount, successes:[{row,code}], failures:[{row,reason}]}`；失败 reason 固定短串，**密码列值永不回显**
+- **部分成功**：逐行走与单链创建**同一路径**（复用请求校验、链接与版本事务、Bloom 通知和缓存写穿。文件结果由导入自己的 Redis 租约结算），行级失败记 `{row, reason}`，**row=文件行号**（表头=1，首个数据行=2），成功行保留；响应 `{successCount, failureCount, successes:[{row,code}], failures:[{row,reason}]}`；失败 reason 固定短串，**密码列值永不回显**
 - **限流与幂等**：专用滑窗 `import:user:{userId}`（默认 5 次/60s，`LINKFORGE_IMPORT_RATE_MAX`/`_WINDOW_SECONDS`）整次请求计一次，**不占 create 配额**（100 行不会在创建滑窗第 31 行被 429）；批次 3b 起支持 `Idempotency-Key`（推翻 C3 时「刻意不认」的决定，运营者指令）：首次结果摘要 + 文件字节指纹存 Redis 24h，同 key 同文件重放逐字返回且不重复建链、不占导入限流，同 key 异文件 409
 
 ### 开放能力（B4 API Key + B5 Webhook）
@@ -563,7 +569,7 @@ curl -X POST -H "X-API-Key: lfk_xxxxxxxx_xxx" -H "Content-Type: application/json
 - **tag 有界**：任何 tag 不含 code/URL/域名/IP/用户/Key id，`uri` 只出现模板值（`/r/{code}`）；`http.server.requests` 开 percentile 直方图 + SLO 桶（仅该 meter）；积压 gauge（`BacklogGauges` 每 15s 采样，不在 scrape 线程查库，失败保留整次采样和时间戳）。Outbox 和 Webhook 都暴露最老待处理年龄。告警按最新采样区分积压过旧与采样停滞
 - **关联与错误日志（S/N 波，审计 N1）**：每个响应带 `X-Correlation-Id` 响应头（服务端生成、不采信入站值），服务端日志行以 `[%X{cid}]` 标注同一 id，一次请求的前后端证据可按 id 对齐；5xx 或带 cause 的 `BizException` 由全局异常处理器在服务端**恰好记一次** error（含堆栈与 cause 链），wire 仍只回固定文案——如 Bloom 手动重建失败只回 `bloom rebuild failed`，底层 SQL/连接细节只进服务端日志、不进响应体
 
-### 数据迁移（Flyway，V1–V20）
+### 数据迁移（Flyway，V1–V21）
 
 schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移（`baseline-on-migrate=true`）：
 
@@ -571,7 +577,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 - **已到 v1.0.0 schema 的存量卷**（表齐、无 `flyway_schema_history`）：自动记 baseline（version 1）跳过 V1，无需删卷，幂等可重复跑；`scripts/migrate.sh` 可对存量库单独驱动
 - **更老的卷**（缺 `lf_click_daily`/`lf_consumed_event`）：先按 `db/schema.sql` 里的 `CREATE TABLE IF NOT EXISTS` 补表（幂等）再启动
 
-`db/schema.sql` 仅作历史参考，不再被执行；新增 DDL 一律写 `db/migration` 新版本（V7 = `access_password_hash`；V8 = API Key `scope` + 用户 `tenant_role`；V9 = webhook 聚合三列 + `lf_webhook_agg_buffer`；V10 = `lf_link_variant` + `lf_click_log.variant` 列；V11 = 用户 `token_version` / `must_change_password` + `lf_refresh_token`；V12 = `lf_tenant_invitation` + 存量空角色回填 MEMBER；V13 = 链接 `tags` 列 + variant `match_rule` 列；V14 = `lf_malicious_host`；V15 = `lf_webhook_flush_state` 聚合冲刷序号）。V16 修复变体桶排序规则，V17 加当前路由版本，V18 加历史快照，V19 保存点击实际版本，V20 为积压采样增加索引。升级应用先暂停旧版写入。V16 存量修复与不可还原窗口见[分桶迁移记录](docs/source-learning/2027-spring-review/batch-1-evidence.md#t04--存量窗口)。
+`db/schema.sql` 仅作历史参考，不再被执行；新增 DDL 一律写 `db/migration` 新版本（V7 = `access_password_hash`；V8 = API Key `scope` + 用户 `tenant_role`；V9 = webhook 聚合三列 + `lf_webhook_agg_buffer`；V10 = `lf_link_variant` + `lf_click_log.variant` 列；V11 = 用户 `token_version` / `must_change_password` + `lf_refresh_token`；V12 = `lf_tenant_invitation` + 存量空角色回填 MEMBER；V13 = 链接 `tags` 列 + variant `match_rule` 列；V14 = `lf_malicious_host`；V15 = `lf_webhook_flush_state` 聚合冲刷序号）。V16 修复变体桶排序规则，V17 加当前路由版本，V18 加历史快照，V19 保存点击实际版本，V20 为积压采样增加索引。V21 新建单条建链的幂等结果表。升级应用先暂停旧版写入。V16 存量修复与不可还原窗口见[分桶迁移记录](docs/source-learning/2027-spring-review/batch-1-evidence.md#t04--存量窗口)。
 
 ## ⚙️ 配置参考
 
@@ -642,7 +648,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 | `LINKFORGE_WEBHOOK_AGGREGATE_MAX_PARTS` / `_AGGREGATE_SWEEP_FIXED_DELAY_MS` / `_AGGREGATE_SWEEP_INITIAL_DELAY_MS` | 10 / 5000 / 3000（C1 聚合 digest：part 硬上限与扫窗节奏；窗口/阈值按租户在 endpoint 上配置） |
 | `LINKFORGE_PUBLIC_BASE_URL` | http://localhost:8080（QR 码面与分享链的对外 origin） |
 | `LINKFORGE_QR_SHARE_SECRET` | 空（=由 `JWT_SECRET` 域分离派生分享签名密钥） |
-| `LINKFORGE_IDEMPOTENCY_TTL_SECONDS` | 86400 |
+| `LINKFORGE_IDEMPOTENCY_TTL_SECONDS` | 86400（单条建链结果与 CSV 导入结果的默认保留秒数） |
 | `LINKFORGE_METRICS_SCRAPE_TOKEN` / `LINKFORGE_METRICS_BACKLOG_INTERVAL` | 空（=端点 fail-closed 401）/ 15000 |
 | `LINKFORGE_SENT_RETENTION_DAYS` | 7（SENT 的 outbox / webhook 投递行保留天数；`<=0` 关闭清理。可选：`LINKFORGE_SENT_CLEANUP_INTERVAL_MS` 默认 3600000、`_INITIAL_DELAY_MS` 默认 60000、`_BATCH_SIZE` 默认 1000、`_MAX_PASSES` 默认 10） |
 
@@ -660,7 +666,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 | 限流 | `linkforge.ratelimit.rejected{entry=register\|create\|redirect}`、`linkforge.ratelimit.failopen{reason=error\|null}` |
 | Bloom | `linkforge.bloom.rejected` / `.loaded` / `.loadfailed`、`.publish{result=ok\|error}` / `.subscribe.put` / `.rebuild{result=ok\|busy\|error}`（C2 广播与 rebuild） |
 | singleflight | `linkforge.singleflight.loads` / `.shared` / `.timeout` |
-| 缓存 | `linkforge.cache.absent.hit` / `.put`、`linkforge.l1.hit` / `.miss`、`linkforge.cache.l2{result=hit\|miss}`、`linkforge.l1.invalidate.publish{result=ok\|error}` / `.remote`（C2 失效广播）、`linkforge.cache.failopen{op=l2_get\|l2_set\|l2_delete\|idem_get\|idem_acquire\|idem_settle\|absent_mark\|absent_clear}`（C4 L2/幂等 + C5 absent fail-open） |
+| 缓存 | `linkforge.cache.absent.hit` / `.put`、`linkforge.l1.hit` / `.miss`、`linkforge.cache.l2{result=hit\|miss}`、`linkforge.l1.invalidate.publish{result=ok\|error}` / `.remote`（C2 失效广播）、`linkforge.cache.failopen{op=l2_get\|l2_set\|l2_delete\|idem_get\|absent_mark\|absent_clear}`（`idem_get` 仅对应旧 Redis 建链结果查询） |
 | 门禁 | `linkforge.phishing.gate{action,stage}`、`.continue`、`.reload{result}`、gauge `.rules{level}` |
 | 密码短链 | `linkforge.link.unlock{result=ok\|bad_password\|rate_limited}`、`linkforge.link.locked` |
 | API Key | `linkforge.apikey.auth{result=ok\|invalid\|revoked\|ambiguous}`、`.quota.rejected{window}` |
@@ -689,7 +695,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 |------|------|
 | 已复测 | B10 Linux 基线与复测，见任务书 T01、T13 和性能报告 |
 | 登记，不排期 | Geo、短码防枚举、实时点击流、UTM 构建器、Bot 过滤扩展 |
-| 登记，不排期 | 成员管理控制台；feed 条数/字节上限与流式落库；创建幂等 owner CAS；API Key retention；端口白名单 / 出口代理 |
+| 登记，不排期 | 成员管理控制台；feed 条数/字节上限与流式落库；API Key retention；端口白名单 / 出口代理 |
 | 明确砍掉 | 独立 SPA；恶意 feed 的逐跳重定向校验；熔断框架 |
 | 上云再议 | 自定义域名、多实例指标聚合（当前没有云部署） |
 
@@ -699,6 +705,7 @@ schema 版本化在 `src/main/resources/db/migration`，应用启动自动迁移
 
 | 版本 | 日期 | 内容 |
 |------|------|------|
+| **2027 春招 P2 · 建链幂等** | 2026-12-03 | V21 将幂等结果与建链同事务提交，隔离环境验证 Redis 停服重放与双实例并发。[验收](docs/source-learning/2027-spring-review/p2-create-idempotency-evidence.md) |
 | **2027 春招** | 2026-12-02 | 五批验收。版本路由、点击归因与对账，RabbitMQ 4.4.1，Flyway V1–V20，Chromium 与本机复走主线。[交付证据](docs/source-learning/2027-spring-review/development-plan.md) |
 | **v3.0.0** | 2026-11-08 | 功能冻结。pom 升到 3.0.0（OpenAPI 随 build-info）。产品祖先 `3f545cc`：Muse 批次 1–3 与修复波、S/N 波都已在这条线上。独立复审 **PASS_WITH_NITS**，508/508，Gate M1–M8 通过。接受的披露：浏览器未手点；导入崩溃不宣称恰好一次；`DimBreakdownIT` 历史 flaky。延期项只登记。无新迁移（V1–V15），无新功能。C5 那次冻结后来按指令解冻过；这一版是重新冻结 |
 | **解冻批次 1–2（含于 v3.0.0）** | 2026-11-07 | C5 冻结后经运营者指令解冻：批次 1 审计修复（登录双桶限流 + 失败时序恒定、stats 口径统一、Webhook 冲刷快照删除、Outbox 状态守卫、update 单事务、BizException 拆 httpStatus/code）→ 批次 2a 认证地基（access 1h + refresh 轮换/重用检测、token_version、过滤器状态复查、强制改密；V11）→ 批次 2b 团队协作（邀请、成员管理、最后 ADMIN 护栏、管理员重置；V12）；测试 319→366；两批各带收尾文档对账 |

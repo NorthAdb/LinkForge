@@ -1,6 +1,6 @@
 # LinkForge 开发进度与验收记录
 
-> **当前交付**：2027 春招 T01–T15 已验收并合入主线。交付提交 `37af7e4` 通过全量 532 例 Maven、Node 契约、纯 prod、Chromium、独立对账、双 Relay 和 RabbitMQ 迁移。当前部署默认 RabbitMQ 4.4.1，Flyway V1–V20。[任务与各批 CI](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证) · [主线交付 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577)
+> **当前交付**：2027 春招 T01–T15 已验收并合入主线。交付提交 `37af7e4` 通过全量 532 例 Maven、Node 契约、纯 prod、Chromium、独立对账、双 Relay 和 RabbitMQ 迁移。该轮使用 RabbitMQ 4.4.1 和 Flyway V1–V20。[任务与各批 CI](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证) · [主线交付 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577)
 > **历史记录**：GLM 按《LinkForge 实施与验收方案》执行过早期阶段。下文 P0–FE、后续审计与 2026-11-08 冻结章保留对应版本和测试证据。其中 508/508、Flyway V1–V15 属于 v3.0.0 标签时点。章节正文保留当时的待办和验收口径。
 > **性能记录**：T01/T13 已完成 Linux 同机跳转对照。文中的 888 QPS、13→276 QPS、P50 678→31ms 和 A7 的 20.1 QPS 来自更早的 Windows 试验。[带提交和负载的对照](bench.md#2027-春招--同机跳转对照)
 
@@ -1796,3 +1796,7 @@ grep 复查确认：仓库无 AI/向量/LLM/pgvector/Supabase 依赖（pom 无�
 - T08–T11 验证规则预览、版本归因、独立对账与控制台演示。[第三批](source-learning/2027-spring-review/batch-3-evidence.md)
 - T12–T13 验证双 Relay 接管、真实积压告警、同负载性能和慢库峰值。[第四批](source-learning/2027-spring-review/batch-4-evidence.md)
 - T14–T15 记录 RabbitMQ 升级和冷恢复、干净 Linux 复跑、完整浏览器走查。[第五批](source-learning/2027-spring-review/batch-5-evidence.md)
+
+## 2027 春招 P2 · 单条建链幂等
+
+V21 在同一事务保存短链、路由快照和按租户及用户划分的幂等结果。改前重复建链、改后双实例与 Redis 停服的验收见[建链幂等记录](source-learning/2027-spring-review/p2-create-idempotency-evidence.md)。

@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Audit M4 contract tests (reversing the probe
  * {@code differentAccessPasswordIsSilentlyReplayed}): the create idempotency
- * fingerprint (format create-v2, settled envelope v3) covers the access
+ * fingerprint (format create-v2) covers the access
  * password through a pepper-keyed HMAC, so the same key with a different
  * password is a 409 — not a silent replay of the first link. Legacy settled
  * values (v2 envelope / plain code) hold no password material and fail
@@ -127,11 +127,13 @@ class IdempotencyPasswordFingerprintIT extends AbstractIntegrationTest {
                 body(replay).path("data").path("code").asText(), "an identical request replays");
         assertEquals(1, linkCount(user.token()));
 
-        String settled = redis.opsForValue().get(idemRedisKey(user.userId(), "pw-same"));
-        assertTrue(settled != null && settled.startsWith("v3:"),
-                "new settled values use the v3 envelope: " + settled);
-        assertFalse(settled.contains(FIRST_PASSWORD),
-                "the settled value must never carry the plaintext password");
+        String fingerprint = jdbc.queryForObject("""
+                SELECT request_fingerprint FROM lf_link_create_idempotency WHERE link_id = ?
+                """, String.class, body(first).path("data").path("id").asLong());
+        assertTrue(fingerprint != null && fingerprint.matches("[0-9a-f]{64}"),
+                "the stored request fingerprint must be a SHA-256 digest");
+        assertFalse(fingerprint.contains(FIRST_PASSWORD),
+                "the stored fingerprint must never carry the plaintext password");
     }
 
     @Test

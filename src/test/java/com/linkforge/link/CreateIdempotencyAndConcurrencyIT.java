@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.Duration;
@@ -20,6 +21,7 @@ import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "linkforge.rate-limit.key-prefix=linkforge:rl:it-p3:",
@@ -32,6 +34,8 @@ class CreateIdempotencyAndConcurrencyIT extends AbstractIntegrationTest {
 
     @Autowired
     private StringRedisTemplate redis;
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Test
     void idempotencyKeyReplaysSameLink() throws Exception {
@@ -49,6 +53,77 @@ class CreateIdempotencyAndConcurrencyIT extends AbstractIntegrationTest {
 
         var list = get("/api/links?page=1&size=100", token);
         assertEquals(1, body(list).path("data").path("total").asLong(), "one physical row expected");
+    }
+
+    @Test
+    void retryAfterCommittedCreateSurvivesLossOfRedisResult() throws Exception {
+        var registration = postJson("/api/auth/register", om.writeValueAsString(Map.of(
+                "tenantName", unique("t"), "username", unique("u"), "password", "it-pass-123456")), null);
+        assertEquals(200, registration.getStatusCode().value(), registration.getBody());
+        var account = body(registration).path("data");
+        String token = account.path("token").asText();
+        String key = "lost-result";
+        String json = om.writeValueAsString(Map.of("originalUrl", "https://example.com/retry-after-commit"));
+
+        var first = postJsonWithHeader("/api/links", json, token, "Idempotency-Key", key);
+        assertEquals(200, first.getStatusCode().value(), first.getBody());
+        var original = body(first).path("data");
+
+        // A lost client response followed by loss of the cache entry must still be replayable.
+        redis.delete("linkforge:rl:it-p3:idem:" + account.path("userId").asLong() + ":" + key);
+        var retry = postJsonWithHeader("/api/links", json, token, "Idempotency-Key", key);
+        assertEquals(200, retry.getStatusCode().value(), retry.getBody());
+        assertEquals(original, body(retry).path("data"), "retry must return the committed create result");
+
+        var links = get("/api/links?page=1&size=100", token);
+        assertEquals(1, body(links).path("data").path("total").asLong());
+    }
+
+    @Test
+    void failedCreateDoesNotBindTheKeyAndAnEditedLinkStillReplaysItsOriginalResponse() throws Exception {
+        String token = registerForToken();
+        String takenCode = createLink(token, "https://example.com/already-taken");
+        String request = om.writeValueAsString(Map.of("originalUrl", "https://example.com/original"));
+        String collision = om.writeValueAsString(Map.of(
+                "originalUrl", "https://example.com/original", "customCode", takenCode));
+        String key = "failed-create";
+        var failed = postJsonWithHeader("/api/links", collision, token, "Idempotency-Key", key);
+        assertEquals(409, failed.getStatusCode().value(), failed.getBody());
+
+        var created = postJsonWithHeader("/api/links", request, token, "Idempotency-Key", key);
+        assertEquals(200, created.getStatusCode().value(), created.getBody());
+        var original = body(created).path("data");
+        var updated = patchJson("/api/links/" + original.path("code").asText(),
+                "{\"originalUrl\":\"https://example.com/updated\"}", token);
+        assertEquals(200, updated.getStatusCode().value(), updated.getBody());
+
+        var replay = postJsonWithHeader("/api/links", request, token, "Idempotency-Key", key);
+        assertEquals(200, replay.getStatusCode().value(), replay.getBody());
+        assertEquals(original, body(replay).path("data"));
+        assertEquals(2, body(get("/api/links?page=1&size=100", token)).path("data").path("total").asInt());
+    }
+
+    @Test
+    void sameKeyIsScopedToTheCallerAndCanBeReusedAfterExpiry() throws Exception {
+        String firstToken = registerForToken();
+        String secondToken = registerForToken();
+        String request = "{\"originalUrl\":\"https://example.com/idempotency-scope\"}";
+        String key = "scoped-key";
+        var first = postJsonWithHeader("/api/links", request, firstToken, "Idempotency-Key", key);
+        var second = postJsonWithHeader("/api/links", request, secondToken, "Idempotency-Key", key);
+        assertEquals(200, first.getStatusCode().value(), first.getBody());
+        assertEquals(200, second.getStatusCode().value(), second.getBody());
+        long firstId = body(first).path("data").path("id").asLong();
+        assertNotEquals(firstId, body(second).path("data").path("id").asLong());
+
+        assertEquals(1, jdbc.update("""
+                UPDATE lf_link_create_idempotency SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND
+                WHERE link_id = ?
+                """, firstId));
+        var reused = postJsonWithHeader("/api/links", request, firstToken, "Idempotency-Key", key);
+        assertEquals(200, reused.getStatusCode().value(), reused.getBody());
+        assertNotEquals(firstId, body(reused).path("data").path("id").asLong());
+        assertTrue(body(reused).path("data").path("id").asLong() > 0);
     }
 
     @Test

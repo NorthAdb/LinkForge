@@ -84,6 +84,46 @@ class TwoInstanceRedirectIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void concurrentCreatesAcrossInstancesReturnOneCommittedResult() throws Exception {
+        String token = registerForToken();
+        String key = "two-instance-create";
+        String json = "{\"originalUrl\":\"https://example.com/two-instance-create\"}";
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var first = workers.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                return postJsonWithHeader("/api/links", json, token, "Idempotency-Key", key);
+            });
+            var second = workers.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                // The peer already uses a different Redis namespace for create keys.
+                var request = HttpRequest.newBuilder(URI.create(peerUrl + "/api/links"))
+                        .timeout(Duration.ofSeconds(15))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", key)
+                        .POST(HttpRequest.BodyPublishers.ofString(json)).build();
+                return http.send(request, HttpResponse.BodyHandlers.ofString());
+            });
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            var a = first.get(20, TimeUnit.SECONDS);
+            var b = second.get(20, TimeUnit.SECONDS);
+            assertEquals(200, a.getStatusCode().value(), a.getBody());
+            assertEquals(200, b.statusCode(), b.body());
+            assertEquals(body(a).path("data"), om.readTree(b.body()).path("data"));
+            assertEquals(1, body(get("/api/links?page=1&size=100", token)).path("data").path("total").asInt());
+        } finally {
+            start.countDown();
+            workers.shutdownNow();
+        }
+    }
+
+    @Test
     void lateBackfillAndInFlightReadCannotChooseLocationForANewRequest() throws Exception {
         String token = registerForToken();
         String oldTarget = "https://example.com/old";

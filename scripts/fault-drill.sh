@@ -94,7 +94,7 @@ TOKEN=$(echo "$REG" | json_str token)
 mklink() { curl -s -X POST "$BASE_URL/api/links" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' "$@"; }
 
-# ---- 1. redis segment: L2 + idempotency fail-open, then self-heal ----------
+# ---- 1. redis segment: cache fail-open and durable create replay ----------
 ACODE=$(mklink -d '{"originalUrl":"https://example.com/fltr-a"}' | json_str code)
 [ -n "$ACODE" ] || fail "create link A (redis up) failed"
 S=$(status_of "$BASE_URL/r/$ACODE")
@@ -112,16 +112,18 @@ echo "redis stopped"
 
 BJSON=$(mklink -H "Idempotency-Key: fltr-$STAMP" -d '{"originalUrl":"https://example.com/fltr-b"}')
 BCODE=$(echo "$BJSON" | json_str code)
-[ -n "$BCODE" ] || fail "create with redis down returned no code (idempotency did not fail open?): $BJSON"
+[ -n "$BCODE" ] || fail "create with redis down returned no code: $BJSON"
+REPLAY=$(mklink -H "Idempotency-Key: fltr-$STAMP" -d '{"originalUrl":"https://example.com/fltr-b"}')
+[ "$BJSON" = "$REPLAY" ] || fail "create did not replay the committed result with redis down"
 S=$(status_of "$BASE_URL/r/$BCODE")
 [ "$S" = "302" ] || fail "redirect with redis down returned $S (L2 fail-open must serve the row from DB)"
 MET=$(metrics)
 echo "$MET" | grep -q 'linkforge_cache_failopen_total.*op="l2_get"' \
   || fail "no linkforge.cache.failopen{op=l2_get} meter after redis-down redirect"
-echo "$MET" | grep -Eq 'linkforge_cache_failopen_total.*op="idem_(acquire|get|settle)"' \
-  || fail "no idempotency linkforge.cache.failopen meter after redis-down create"
+echo "$MET" | grep -q 'linkforge_cache_failopen_total.*op="idem_get"' \
+  || fail "no legacy Redis lookup fail-open meter after redis-down create"
 echo "PASS redis: redirect 302 with redis down (L2 fail-open)"
-echo "PASS redis: create survives redis down (idempotency fail-open)"
+echo "PASS redis: create and replay return the same result with redis down"
 
 docker compose start redis >/dev/null 2>&1 || fail "could not start redis"
 REDIS_STOPPED=0

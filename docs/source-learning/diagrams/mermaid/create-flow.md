@@ -1,5 +1,7 @@
 # Mermaid 备用图 · 创建短链流程（POST /api/links）
 
+> 文中的 Redis SETNX 与结算描述对应教材基线。单条建链已改为 MySQL 同事务持久化幂等结果。当前行为见[春招 P2 验收](../../2027-spring-review/p2-create-idempotency-evidence.md)。
+
 > 交互版见 [../archify/html/11-shortlink-create.html](../archify/html/11-shortlink-create.html)。
 > 口径来源：README「短链管理」「A/B 权重分流与批量导入（C3）」「目标域名名单门禁（B9）」；实现类 `link/controller/ShortLinkController.java`、`link/service/ShortLinkService.java`（create→doCreate）。
 > 3.0.0 修订：幂等段已按批次 3b + 修复波 M4 更新（指纹 create-v2 含密码 HMAC、终值信封 v3、同 key 异体 409）；CSV 导入另有在途租约（M5），不在本图，见专题 16。
