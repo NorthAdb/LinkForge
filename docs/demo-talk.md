@@ -4,22 +4,24 @@
 
 ## 2027 春招短讲 · 3 分钟讲清一个案例
 
-用同一条短链依次展示 v1 到 v5，提前在隔离 Linux 环境跑一遍浏览器和对账脚本。[复跑命令与证据](source-learning/2027-spring-review/batch-3-evidence.md)
+先讲一次投放从预览、发布到回滚的过程，再用实际生效版本解释报表里的点击。用同一条短链依次展示 v1 到 v5。提前在隔离 Linux 环境复跑浏览器和独立对账，准备 `routing-console` 截图与 `click-reconciliation` 差异表。[复跑命令与产物](source-learning/2027-spring-review/batch-3-evidence.md#t11--四周版复跑方式)
 
 | 用时 | 现场说什么、给对方看什么 |
 | --- | --- |
 | 0:00–0:30 | “运营改投放规则，访客请求公开短链，点击进报表。接手时，另一个人刚停用短链，迟到的标题编辑却能让它重新上线。”打开基线红测，标出状态从 0 回到 1，以及访客 302。 |
 | 0:30–1:20 | 展示 `1999451` 和修复回归。部分修改只写提交的字段，替换整组规则时也校验已读版本。在界面预览跨午夜的 25% 和 75%，发布 v2。另一个会话停用为 v3；旧编辑收到 409，刷新后仍显示停用，访客收到 404。 |
 | 1:20–2:15 | 显式启用到 v4，再选 v1 规则回滚为 v5。各次公开请求先读主库的状态和版本，再按该版本取规则快照。变更成功之后开始的请求读新版本，允许已经读过旧版本的请求按旧规则完成。每次公开请求要承担一次主库读取。 |
-| 2:15–3:00 | 打开同一链接的版本报表，找到 v1、v2 的实际变体和 v5 各一条访问。再打开对账差异表，沿 eventId 对照 Outbox、去重和 A/a 分桶。说明 Webhook 检查到待投递，点击写入失败仍返回 302 的访问单独计量。 |
+| 2:15–3:00 | 打开同一链接的版本报表，找到 v1、v2、v5 各一次点击，指出 v2 命中的实际变体。收尾时说明版本在跳转时确定，之后发布新规则，过去的点击仍归到原版本。 |
 
-业务追问用两个操作会话讲 409 和刷新后的决定。中间件追问用解除绑定、重试、恢复和原 eventId 重放的记录。双 Relay 接管实测两份 Broker 消息对应一次聚合。讲性能时引用 Linux 同机报告里的版本、并发和延迟区间。[故障演练](source-learning/2027-spring-review/batch-4-evidence.md#t12--双-relay-恢复与积压告警) · [同机对照](bench.md#2027-春招--同机跳转对照) · [岗位的侧重点](source-learning/2027-spring-review/round-3-jobs.md)
+### 当前版本追问
 
-如果被问到写请求超时后的重试，展示同一个 `Idempotency-Key` 的两条对照。旧版提交后丢了 Redis 结果，第二次请求拿到另一个短码。新版双实例并发只建一条，Redis 停服后还能从 MySQL 取回原响应。再换一个请求体展示 409。[建链幂等证据](source-learning/2027-spring-review/p2-create-idempotency-evidence.md)
+- **消息恢复与对账。** 用独立脚本的三条已持久化事件，按 eventId 对照点击明细、Outbox 和去重表。恢复绑定后 A/a 桶为 2/1，重放后汇总仍为 3。另一条点击写入失败的 GET 仍返回 302，由指标单独记录。双 Relay 接管时，两份 Broker 消息对应一次聚合。[独立对账](source-learning/2027-spring-review/batch-3-evidence.md#t10--已知事件集对账与恢复) · [双 Relay 故障演练](source-learning/2027-spring-review/batch-4-evidence.md#t12--双-relay-恢复与积压告警)
+- **建链超时后重试。** 旧版已经提交，丢失 Redis 结果后，同键重试仍返回 200，但短链 ID 从 175 变成 176。展开发行包冒烟的 `IDEMPOTENT CREATE OK redis=stopped rows=1`，再用双实例 HTTP 回归解释同键并发。MySQL 将幂等结果和短链及初始路由版本同事务提交。同一调用者在默认 24 小时内同键同体可重放原响应，同键异体返回 409。CSV 导入沿用独立的 Redis 租约。[改前日志与修复回归](source-learning/2027-spring-review/p2-create-idempotency-evidence.md)
+- **性能与代价。** 发布后开始的请求从主库取状态和版本，已读到旧版本的在途请求可以完成。谈延迟时带上 Linux 同机对照的两个提交、请求类型、并发和正确率。[同机对照](bench.md#2027-春招--同机跳转对照)
 
 ## 冻结版完整功能演示（默认 12 分钟）
 
-以下是历史长版。当前 Linux 与 Chromium 入口见第五批。[干净环境走查](source-learning/2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查)
+以下是历史长版。当前的 Redis 停服与建链幂等口径见上面的[当前版本追问](#当前版本追问)。[干净 Linux 与 Chromium 走查](source-learning/2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查)
 
 | 钟点 | 段 | 做什么 | 可砍 |
 |------|----|--------|------|

@@ -1,6 +1,6 @@
 # LinkForge 核心调用链逐步追踪
 
-> 本篇是早期源码学习记录。当前架构、运行命令与版本契约见[项目 README](../../README.md)，春招验收见[任务书](../source-learning/2027-spring-review/development-plan.md)。
+> 本篇保留早期调用链和快照行号。当前发布、跳转、点击与建链路径从[投放主线及源码入口](../source-learning/00-README.md#从当前投放主线开始)读起。下文建链的 `pending → code` 对应旧版 Redis 实现，现版从 [MySQL 幂等事务](../source-learning/2027-spring-review/p2-create-idempotency-evidence.md#实现与验收)查看。
 
 优先级 P0（项目面试的核心资产），目标层级 L3（能白板复述、能说断点位置、能设计验证实验）。
 

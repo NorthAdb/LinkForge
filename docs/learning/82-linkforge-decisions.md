@@ -229,6 +229,8 @@ fail-open 的另一半是**可见性**：每次降级都打点（`linkforge.rate
 
 ### D16 创建幂等：Idempotency-Key 的 pending 到 code 状态机
 
+> 此节记录早期 Redis 方案。当前单条建链通过 MySQL 的联合主键串行化同键请求，并在建链事务中写入原响应。保留这段作为理解改造原因的对照。[旧版复现和现版事务](../source-learning/2027-spring-review/p2-create-idempotency-evidence.md)
+
 **问题**：调用方超时重试创建接口，同一业务意图会建出两条链。HTTP 语义上创建不是幂等的，需要显式机制。
 
 **备选**：数据库唯一约束兜不住，Idempotency-Key 不是业务列。`ON DUPLICATE KEY` 探测也不行：progress 决策 #11 实测 MySQL Connector/J 默认返回 matched rows，重复键探测永远把重放当新事件（`ClickIdempotencyTest` 当年抓到的）。

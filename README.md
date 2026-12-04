@@ -278,7 +278,7 @@ PowerShell 里通常没有 `bash`。Git 默认只把 `Git\cmd` 放进 PATH。打
 
 ### 2027 春招 · 投放演示
 
-在同一条短链上预览候选、发布、处理并发停用、恢复并回滚，然后在统计页核对每个实际生效版本的点击。另一个命令独立复核同一批已知事件的消息恢复、去重和分桶。[干净 Linux 与前端复跑](docs/source-learning/2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查) · [三分钟讲稿](docs/demo-talk.md#2027-春招短讲--3-分钟讲清一个案例)
+在同一条短链上预览候选、发布、处理并发停用、恢复并回滚，然后在统计页核对每个实际生效版本的点击。独立对账用另一组固定事件检查消息恢复、去重和分桶。[三分钟讲稿](docs/demo-talk.md#2027-春招短讲--3-分钟讲清一个案例) · [跟着投放主线读源码](docs/source-learning/00-README.md#从当前投放主线开始) · [干净 Linux 与前端复跑](docs/source-learning/2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查)
 
 ### 面试 Demo 五步（可照读）
 

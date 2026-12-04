@@ -1,5 +1,7 @@
 # 8.1 Redis 使用面与键空间：StringRedisTemplate、键频道清单与 TTL 抖动
 
+> 下文 Redis 建链键的占位与写入对应教材基线。现版用 MySQL 保存新的单条建链幂等结果，Redis 兼容读取未过期的旧建链结果，并继续存放 CSV 导入的键和租约。[现版建链与升级证据](../../2027-spring-review/p2-create-idempotency-evidence.md)
+
 > 本课回答一个问题：LinkForge 往 Redis 里放了什么、放了多久、谁来读写？为什么这个项目坚持「Redis 只省 URL 字段，不替 DB 挡流量」，而不把整行数据、更不把 L1 缓存放进 Redis？
 
 ## 1. 本节学习目标

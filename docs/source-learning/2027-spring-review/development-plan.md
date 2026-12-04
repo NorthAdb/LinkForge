@@ -4,7 +4,7 @@
 
 ## 交付状态与合并验证
 
-**T01–T15 已全部验收并合入 `main`（15/15）。** P0 四周演示和 P1 完整交付已完成。P2 随后选做单条建链幂等，独立验收见下方。业务基线为 `03939fa`，开发从调研交接提交 `c0b3196` 起步。
+**T01–T15 已全部验收并合入 `main`（15/15）。** P0 四周演示和 P1 完整交付已完成。P2 选做的单条建链幂等也已验收并合入。业务基线为 `03939fa`，开发从调研交接提交 `c0b3196` 起步。
 
 | 验收批次 | 批次验收提交 | 分支 CI | 合入 `main` 的提交 | 验收记录 |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,7 @@
 | 第 3 批后半 · T10–T11 | `27e55a8` | [通过](https://github.com/NorthAdb/LinkForge/actions/runs/46883670430) | `381f36e` | [独立对账](batch-3-evidence.md#t10--已知事件集对账与恢复) · [四周演示](batch-3-evidence.md#t11--四周版复跑方式) |
 | 第 4 批 · T12–T13 | `26552b3` | [通过](https://github.com/NorthAdb/LinkForge/actions/runs/46911239107) | `8f2e46f` | [双 Relay 与性能](batch-4-evidence.md) |
 | 第 5 批 · T14–T15 | `1720de6` | [通过](https://github.com/NorthAdb/LinkForge/actions/runs/46914985513) | `37af7e4` | [迁移与完整浏览器走查](batch-5-evidence.md) |
+| P2 选做 · 单条建链幂等 | `e6d4305` | [通过](https://github.com/NorthAdb/LinkForge/actions/runs/47055961562) | `f435ade` | [旧版复现、双实例与 Redis 停服重放](p2-create-idempotency-evidence.md) |
 
 合入后，`main` 交付提交 [`37af7e4`](https://github.com/NorthAdb/LinkForge/commit/37af7e40ac102e06f25a3b175aeb2da6306461ca) 的 Maven 532 例（233 单测、297 集成、2 个时区用例）、Node 契约、纯 prod 冒烟、Chromium、独立对账、双 Relay 和 RabbitMQ 迁移均通过。[主线交付 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577)
 

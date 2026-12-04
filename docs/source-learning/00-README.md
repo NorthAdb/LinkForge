@@ -5,7 +5,18 @@
 > 版本说明：本教材最初按 v2.0.0（`911640c`，319 例）编写，2026-11-08 的修订对应 v3.0.0 标签。课内源码行号按各自标注的快照阅读。当前版本发布、点击归因、消息退回、部署和性能见[项目 README](../../README.md)与[2027 春招交付](2027-spring-review/development-plan.md#交付状态与合并验证)。
 > 编写/学习进度看 [reference/progress.md](reference/progress.md)。
 
-## 从哪里开始
+## 从当前投放主线开始
+
+先读[三分钟讲稿](../demo-talk.md#2027-春招短讲--3-分钟讲清一个案例)。沿同一条短链追踪运营怎么改规则、访客怎么被跳转、点击怎么进报表。每读完一段，试着从源码指出读写发生的位置，再从验收记录找出对应的断言或截图。
+
+1. **预览、发布、停用和回滚。** 从 `ShortLinkController` 跟到 `ShortLinkService.preview`、`update`、`disable` 和 `rollback`。用两个操作会话解释旧编辑为什么收到 409，以及为什么回滚到 v1 的规则会产生 v5。[业务服务](../../src/main/java/com/linkforge/link/service/ShortLinkService.java) · [并发、回滚与双实例验收](2027-spring-review/batch-2-evidence.md)
+2. **访客跳转与点击版本。** 从 `RedirectController` 跟到 `ShortLinkService.resolveForGet` 和 `ClickRecordService.recordClick`。指出访客请求读到的状态和版本，以及该次跳转的版本和实际变体如何进入点击与 Outbox。[跳转入口](../../src/main/java/com/linkforge/link/controller/RedirectController.java) · [点击记录](../../src/main/java/com/linkforge/stats/service/ClickRecordService.java) · [点击版本验收](2027-spring-review/batch-3-evidence.md#t09--点击版本)
+3. **消息恢复与独立对账。** 从 `ClickOutboxRelay`、`RabbitClickEventPublisher` 读到 `ClickEventConsumer`，再看 `reconcile-clicks.mjs`。用验收里的三条事件解释 Broker 退回消息后如何重试、重放为什么只聚合一次、A 和 a 为什么落到不同桶。[Relay](../../src/main/java/com/linkforge/stats/service/ClickOutboxRelay.java) · [发布端](../../src/main/java/com/linkforge/stats/mq/RabbitClickEventPublisher.java) · [消费端](../../src/main/java/com/linkforge/stats/mq/ClickEventConsumer.java) · [对账脚本](../../scripts/reconcile-clicks.mjs) · [对账验收](2027-spring-review/batch-3-evidence.md#t10--已知事件集对账与恢复)
+4. **补读单条建链的写入重试。** 对照 `ShortLinkService.create` 和 `LinkCreateIdempotency`，画出首次执行和重放的事务边界。用 HTTP 回归和 Redis 停服记录说明为什么同键重试仍返回原短链，以及同键异体什么时候返回 409。[幂等持久化](../../src/main/java/com/linkforge/link/service/LinkCreateIdempotency.java) · [建链幂等验收](2027-spring-review/p2-create-idempotency-evidence.md)
+
+第一次可以直接用已保存的日志和截图。准备跑环境时，按[干净 Linux 走查](2027-spring-review/batch-5-evidence.md#t15--干净-linux-环境与前端走查)准备发行包，再照[四周版复跑命令](2027-spring-review/batch-3-evidence.md#t11--四周版复跑方式)运行 `console` 和 `reconcile`。
+
+## 从教材开始
 
 1. 第一次接触本项目：按顺序读 [01-project-overview.md](01-project-overview.md)（产品全景）→ [02-architecture-map.md](02-architecture-map.md)（代码地图）→ [03-curriculum-roadmap.md](03-curriculum-roadmap.md)（选课）。
 2. 已有 Spring 基础：跳过模块 01–03 的基础段，从[模块 05](modules/05-security/) 开始，按路线图跳读。
