@@ -119,7 +119,10 @@ start_app() {
     fixture=(-e LINKFORGE_WEBHOOK_SECRET_KEY=bGlua2ZvcmdlLWl0LXdlYmhvb2stbWFzdGVyLWtleSE=
       -e LINKFORGE_WEBHOOK_ALLOW_PRIVATE_TARGETS=true -e LINKFORGE_WEBHOOK_RELAY_ENABLED=false)
   fi
-  if [[ "$mode" == relay ]]; then fixture+=(-e LINKFORGE_METRICS_BACKLOG_INTERVAL=1000); fi
+  if [[ "$mode" == relay ]]; then
+    fixture+=(-e LINKFORGE_METRICS_BACKLOG_INTERVAL=1000
+      -e "LINKFORGE_MQ_RELAY_LEASE_SECONDS=${LINKFORGE_MQ_RELAY_LEASE_SECONDS:-15}")
+  fi
   if [[ "$mode" == console ]]; then ports=(-p 127.0.0.1::8080); fi
   if [[ "${2:-}" != missing-jwt ]]; then
     jwt=(-e JWT_SECRET=linkforge-isolated-benchmark-signing-key-only)
