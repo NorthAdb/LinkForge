@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b67e541e-3fdd-42a1-bec9-26727c819860",
+  "status": "current",
+  "command": "deliver",
+  "type": "tree",
+  "input": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\02-source-tree\\candidate.json",
+  "output": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\02-source-tree\\02-source-tree.html",
+  "specification": {
+    "sha256": "af261563113015b032b23dec9ed04632ba0832be32f5adc28cf240111a47d2b5",
+    "bytes": 4872
+  },
+  "artifact": {
+    "sha256": "153ed6205203b21730b8f7e68adca30352443ffc2d82e8b7e5ea15267939dc18",
+    "bytes": 950350
+  }
+}

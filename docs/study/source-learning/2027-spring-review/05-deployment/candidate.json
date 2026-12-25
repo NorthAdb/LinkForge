@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "本地部署与可观测性",
+    "subtitle": "默认本地拓扑。观测服务需启用 Compose 的 observability profile。",
+    "locale": "zh-CN",
+    "output": "docs/source-learning/2027-spring-review/05-deployment/05-deployment.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/NorthAdb/LinkForge.git",
+      "revision": "03939fab2004f242bc6469ad2c6c2ec6cd29681f",
+      "provider": "github"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "browser",
+      "type": "external",
+      "label": "浏览器 / HTTP 客户端",
+      "sublabel": "同源控制台和短链请求",
+      "sources": [
+        {
+          "path": "src/main/resources/static/index.html",
+          "line": 508,
+          "end_line": 532
+        },
+        {
+          "path": "src/main/java/com/linkforge/link/controller/RedirectController.java",
+          "line": 36,
+          "end_line": 48
+        }
+      ]
+    },
+    {
+      "id": "jvm",
+      "type": "backend",
+      "label": "宿主机 JVM",
+      "sublabel": "Spring Boot · 默认 8080",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/LinkForgeApplication.java",
+          "line": 7,
+          "end_line": 15
+        },
+        {
+          "path": "src/main/resources/application.yml",
+          "line": 100,
+          "end_line": 106
+        },
+        {
+          "path": "docker-compose.yml",
+          "line": 60,
+          "end_line": 62
+        }
+      ]
+    },
+    {
+      "id": "mysql",
+      "type": "database",
+      "label": "MySQL 容器",
+      "sublabel": "3306 · 命名卷",
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 2,
+          "end_line": 24
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis 容器",
+      "sublabel": "6379 · 命名卷",
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 26,
+          "end_line": 39
+        }
+      ]
+    },
+    {
+      "id": "rabbit",
+      "type": "messagebus",
+      "label": "RabbitMQ 容器",
+      "sublabel": "5672 · 命名卷",
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 41,
+          "end_line": 58
+        }
+      ]
+    },
+    {
+      "id": "prom",
+      "type": "backend",
+      "label": "Prometheus 容器",
+      "sublabel": "可选 · 9090",
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 60,
+          "end_line": 76
+        },
+        {
+          "path": "ops/observability/prometheus.yml",
+          "line": 1,
+          "end_line": 13
+        }
+      ]
+    },
+    {
+      "id": "grafana",
+      "type": "frontend",
+      "label": "Grafana 容器",
+      "sublabel": "可选 · 3001",
+      "sources": [
+        {
+          "path": "docker-compose.yml",
+          "line": 77,
+          "end_line": 94
+        },
+        {
+          "path": "ops/observability/grafana/provisioning/datasources/prometheus.yml"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "browser-jvm",
+      "from": "browser",
+      "to": "jvm",
+      "label": "HTTP",
+      "variant": "emphasis"
+    },
+    {
+      "id": "jvm-mysql",
+      "from": "jvm",
+      "to": "mysql",
+      "label": "JDBC / Flyway"
+    },
+    {
+      "id": "jvm-redis",
+      "from": "jvm",
+      "to": "redis",
+      "label": "Redis 客户端"
+    },
+    {
+      "id": "jvm-rabbit",
+      "from": "jvm",
+      "to": "rabbit",
+      "label": "AMQP"
+    },
+    {
+      "id": "prom-jvm",
+      "from": "prom",
+      "to": "jvm",
+      "label": "抓取 Actuator",
+      "variant": "dashed"
+    },
+    {
+      "id": "grafana-prom",
+      "from": "grafana",
+      "to": "prom",
+      "label": "读取时序指标",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "启动路径",
+      "items": [
+        "先启动依赖，再启动应用。应用启动时 Flyway 校验并应用数据库迁移。"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "可选观测",
+      "items": [
+        "Prometheus 经 host.docker.internal:8080 抓取指标，Grafana 使用 Compose 内的数据源读取 Prometheus。"
+      ]
+    }
+  ]
+}

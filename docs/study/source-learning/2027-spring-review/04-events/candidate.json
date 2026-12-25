@@ -1,0 +1,285 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "点击统计与 Webhook 投递",
+    "subtitle": "以默认同时开启同步明细与异步统计为主线。",
+    "locale": "zh-CN",
+    "output": "docs/source-learning/2027-spring-review/04-events/04-events.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/NorthAdb/LinkForge.git",
+      "revision": "03939fab2004f242bc6469ad2c6c2ec6cd29681f",
+      "provider": "github"
+    },
+    "viewBox": [
+      1010,
+      650
+    ]
+  },
+  "participants": [
+    {
+      "id": "http",
+      "type": "backend",
+      "label": "跳转请求",
+      "sublabel": "302 前提交点击事务",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/link/service/ShortLinkService.java",
+          "line": 1025,
+          "end_line": 1043
+        },
+        {
+          "path": "src/main/java/com/linkforge/stats/service/ClickRecordService.java",
+          "line": 40,
+          "end_line": 75
+        }
+      ]
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "MySQL",
+      "sublabel": "点击与投递状态",
+      "sources": [
+        {
+          "path": "src/main/resources/db/migration/V2__outbox.sql",
+          "line": 5,
+          "end_line": 15
+        },
+        {
+          "path": "src/main/resources/db/migration/V3__click_dim_daily.sql",
+          "line": 5,
+          "end_line": 16
+        },
+        {
+          "path": "src/main/resources/db/migration/V6__webhook.sql",
+          "line": 18,
+          "end_line": 34
+        }
+      ]
+    },
+    {
+      "id": "relay",
+      "type": "backend",
+      "label": "Outbox Relay",
+      "sublabel": "定时扫描与确认",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/stats/service/ClickOutboxRelay.java",
+          "line": 37,
+          "end_line": 64
+        },
+        {
+          "path": "src/main/java/com/linkforge/stats/mq/RabbitClickEventPublisher.java",
+          "line": 44,
+          "end_line": 65
+        }
+      ]
+    },
+    {
+      "id": "mq",
+      "type": "messagebus",
+      "label": "RabbitMQ",
+      "sublabel": "Click Queue / DLQ",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/config/RabbitMqConfig.java",
+          "line": 25,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "id": "consumer",
+      "type": "backend",
+      "label": "消费者",
+      "sublabel": "去重、聚合与订阅登记",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/stats/mq/ClickEventConsumer.java",
+          "line": 18,
+          "end_line": 28
+        },
+        {
+          "path": "src/main/java/com/linkforge/stats/service/ClickStatsService.java",
+          "line": 92,
+          "end_line": 138
+        },
+        {
+          "path": "src/main/java/com/linkforge/webhook/service/WebhookService.java",
+          "line": 247,
+          "end_line": 276
+        }
+      ]
+    },
+    {
+      "id": "webhook",
+      "type": "backend",
+      "label": "Webhook Relay",
+      "sublabel": "独立调度与对外 HTTP",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/webhook/service/WebhookDeliveryRelay.java",
+          "line": 63,
+          "end_line": 94
+        },
+        {
+          "path": "src/main/java/com/linkforge/webhook/service/WebhookDeliveryRelay.java",
+          "line": 88,
+          "end_line": 132
+        }
+      ]
+    },
+    {
+      "id": "remote",
+      "type": "external",
+      "label": "租户接收端",
+      "sublabel": "远端 HTTP 响应",
+      "sources": [
+        {
+          "path": "src/main/java/com/linkforge/webhook/service/WebhookDeliveryRelay.java",
+          "line": 88,
+          "end_line": 132
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "http",
+      "to": "db",
+      "label": "同一事务写 ClickLog + Outbox",
+      "variant": "emphasis",
+      "y": 164
+    },
+    {
+      "id": "step-2",
+      "from": "db",
+      "to": "http",
+      "label": "提交后可返回 302",
+      "variant": "return",
+      "y": 192
+    },
+    {
+      "id": "step-3",
+      "from": "relay",
+      "to": "db",
+      "label": "轮询可投递的 PENDING",
+      "variant": "default",
+      "y": 220
+    },
+    {
+      "id": "step-4",
+      "from": "db",
+      "to": "relay",
+      "label": "批次",
+      "variant": "return",
+      "y": 248
+    },
+    {
+      "id": "step-5",
+      "from": "relay",
+      "to": "mq",
+      "label": "发布 ClickEvent",
+      "variant": "emphasis",
+      "y": 276
+    },
+    {
+      "id": "step-6",
+      "from": "mq",
+      "to": "relay",
+      "label": "Publisher Confirm",
+      "variant": "return",
+      "y": 304
+    },
+    {
+      "id": "step-7",
+      "from": "relay",
+      "to": "db",
+      "label": "确认后标记 SENT",
+      "variant": "default",
+      "y": 332
+    },
+    {
+      "id": "step-8",
+      "from": "mq",
+      "to": "consumer",
+      "label": "投递 ClickEvent",
+      "variant": "emphasis",
+      "y": 360
+    },
+    {
+      "id": "step-9",
+      "from": "consumer",
+      "to": "db",
+      "label": "按 eventId 去重并聚合",
+      "variant": "default",
+      "y": 388
+    },
+    {
+      "id": "step-10",
+      "from": "consumer",
+      "to": "db",
+      "label": "同事务登记 Webhook（如启用）",
+      "variant": "default",
+      "y": 416
+    },
+    {
+      "id": "step-11",
+      "from": "webhook",
+      "to": "db",
+      "label": "获取待投递记录",
+      "variant": "default",
+      "y": 444
+    },
+    {
+      "id": "step-12",
+      "from": "webhook",
+      "to": "remote",
+      "label": "签名 HTTP 请求",
+      "variant": "emphasis",
+      "y": 472
+    },
+    {
+      "id": "step-13",
+      "from": "remote",
+      "to": "webhook",
+      "label": "HTTP 状态",
+      "variant": "return",
+      "y": 500
+    },
+    {
+      "id": "step-14",
+      "from": "webhook",
+      "to": "db",
+      "label": "标成功、重试或失败",
+      "variant": "default",
+      "y": 528
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "失败分支",
+      "items": [
+        "发布失败按退避规则重试，达到上限标记 FAILED。消费异常进入 DLQ。同步明细缺失消费记录时可由 Reconciler 补处理。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "事务边界",
+      "items": [
+        "消费事务包含去重、日汇总、维度汇总以及启用时的 Webhook 登记。RabbitMQ 确认与消费完成是两个独立事件。"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "聚合订阅",
+      "items": [
+        "聚合模式先写窗口缓冲，Flusher 生成投递记录，之后进入同一个 HTTP Relay。"
+      ]
+    }
+  ]
+}

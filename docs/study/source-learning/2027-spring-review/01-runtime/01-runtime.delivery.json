@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "042f81c6-8885-4fc0-99e5-93339b303abf",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\01-runtime\\candidate.json",
+  "output": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\01-runtime\\01-runtime.html",
+  "specification": {
+    "sha256": "1c51a1e5b524dbb27d873bb1c41d1376eef65e9af115f4c1c4d36f21709abe78",
+    "bytes": 6607
+  },
+  "artifact": {
+    "sha256": "1e7bdbfd0ed528be7a26c86408510c4e9e315208db34978cece691219e95623d",
+    "bytes": 956419
+  }
+}

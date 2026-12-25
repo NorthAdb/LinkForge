@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "e1395f34-f023-4076-a992-53fdf80eeab8",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\03-redirect\\candidate.json",
+  "output": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\03-redirect\\03-redirect.html",
+  "specification": {
+    "sha256": "18170bcde09e364662040670e6b2b58bbb76135350874e0df8cc09fd09f586dd",
+    "bytes": 5613
+  },
+  "artifact": {
+    "sha256": "cdfe197ad9b42440d7030b994e57e74469e96307e6306d71830ba50e3d45bc11",
+    "bytes": 936900
+  }
+}

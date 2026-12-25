@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "6f9c7d72-7d5c-4e0b-8db4-f29c8be7b10b",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\04-events\\candidate.json",
+  "output": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\04-events\\04-events.html",
+  "specification": {
+    "sha256": "779471fdde0bc2ce30b4cf8bf8eac6223106d27561ae67b59f6ec0c432d7cc9b",
+    "bytes": 6817
+  },
+  "artifact": {
+    "sha256": "dd7a166c489843eacd3e2e22aa0ccaaec86cdd9bff4e5e0e73a8f05c8bb4bdec",
+    "bytes": 942916
+  }
+}

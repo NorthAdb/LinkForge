@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "sequence",
+  "quality": "showcase",
+  "specification": {
+    "path": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\03-redirect\\candidate.json",
+    "sha256": "18170bcde09e364662040670e6b2b58bbb76135350874e0df8cc09fd09f586dd",
+    "bytes": 5613
+  },
+  "artifact": {
+    "path": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\03-redirect\\03-redirect.html",
+    "sha256": "cdfe197ad9b42440d7030b994e57e74469e96307e6306d71830ba50e3d45bc11",
+    "bytes": 936900
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\03-redirect\\03-redirect.finalize.json",
+    "summaryReceipt": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\03-redirect\\03-redirect.finalize-summary.json",
+    "browserCheckReceipt": "D:\\LinkForge\\docs\\source-learning\\2027-spring-review\\03-redirect\\03-redirect.browser-check.json"
+  },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "03939fab2004f242bc6469ad2c6c2ec6cd29681f",
+    "count": 11
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.4",
+    "availableVersion": "3.3.4",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-02T01:58:18.508Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 10470,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

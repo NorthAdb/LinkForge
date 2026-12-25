@@ -1,0 +1,49 @@
+# 变更日志（Changelog）
+
+本页按工程里程碑汇总 LinkForge 的重要架构演进、功能交付与安全修复。
+
+---
+
+## 2026-12 · 核心链路加固、版本化路由与文档重构
+
+### 性能、正确性与安全修复（Flyway V22）
+- **跳转热路径缓存修复与不可变快照缓存**：调整 `ShortLinkService` 判定顺序，将 Bloom 过滤器与空值缓存前置至 MySQL 主库查询之前；为不可变的 `(linkId, linkVersion)` 路由快照增加有界 Caffeine L1 缓存（前置在 `SingleFlight` 之前），消除热跳转对 `lf_link_version` 的重复查库，同时清理无效的后置缓存提示往返。
+- **Bloom 过滤器原子重建**：重构 `CodeBloomFilter.rebuild()`，改为后台完整灌注并暂存重建期间并发写入的新短码后再原子替换，消除重建窗口内的假阴性 404 竞态。
+- **解锁 Cookie 健壮性**：修复 `LinkAccessTokens` 解码畸形 Base64 Cookie 时未捕获 `IllegalArgumentException` 导致 HTTP 500 的问题。
+- **API Key 权限边界收紧**：显式限制 `/api/auth/logout-all` 与 `/api/auth/change-password` 仅允许 JWT（`ROLE_USER`）访问，阻断 API Key 越权触发会话撤销或改密。
+- **`X-Forwarded-For` 安全解析**：在 `trustXff=true` 模式下改为从最右侧可信代理追加项解析并校验 IP 字面量，全局钳制长度 ≤64 字符，防范头部伪造与 `VARCHAR(64)` 写入溢出。
+- **分页与对账索引优化（Flyway V22）**：为 `pageOwn()` 补齐 `tenant_id` 条件，新增 `lf_short_link (tenant_id, created_by, deleted, id)` 索引；为 `ClickLogReconciler` 增加可配置回看窗口（默认 168 小时）与 `lf_click_log (event_id, clicked_at, id)` 索引，消除全表扫描。
+- **开源文档体系重构**：新增 MIT `LICENSE`，将个人学习/源码教程/面试材料隔离至 `docs/study/`，将 `README.md` 精简为高信噪比项目首页，并拆分出 `docs/architecture/`、`docs/guides/`、`docs/reference/`、`docs/benchmarks/` 与 `docs/roadmap/`。
+
+### 单条建链 MySQL 同事务幂等（Flyway V21）
+- 将单条建链幂等结果表纳入短链及初始版本同一 MySQL 事务，确保双实例并发与 Redis 停服场景下仍可稳定重放原响应（同键异体返回 409），并兼容平滑读取迁移窗口内未过期的旧 Redis 幂等结果。
+
+### 版本化投放、独立对账与 RabbitMQ 4.4.1 升级（Flyway V16–V20）
+- **路由版本化与草稿预览**：新增 `lf_link_version` 不可变快照表、乐观锁 `expectedVersion` 校验、只读规则预览（`/preview`）、历史版本查询与安全回滚（`/rollback`），以及按实际生效版本归因的点击统计（`/stats/versions`）。
+- **可靠性与对账增强**：修复 Outbox 发布器在 RabbitMQ `ReturnCallback` 触发时误标 `SENT` 的缺陷；补充独立事件对账脚本（`reconcile-clicks.mjs`）与双 Relay 故障演练；修复变体维度桶大小写排序规则（V16）；增加积压采样最老年龄指标与告警规则。
+- **基础设施与端到端回归**：完成 RabbitMQ `3.13.7 → 4.2.9 → 4.4.1` 升级与冷恢复验证；在 CI 中新增 Playwright / Chromium 真实浏览器回归与同机 Linux 跳转性能对照基线。
+
+---
+
+## v3.0.0（2026-11-08）· 会话安全、团队协作与动态路由
+
+- **会话安全与多租户 RBAC（Flyway V11–V12）**：引入 Access(1h) + Refresh(30d) 单次原子轮换与超宽限重用撤族机制、`token_version` 原子自增与逐请求状态复查、登录 IP + 账号双桶限流与恒定 BCrypt 时序、租户一次性邀请、ADMIN/MEMBER 角色管理、行锁保护最后一名 ADMIN，以及管理员重置密码连带撤销全部 API Key 与强制改密墙。
+- **动态条件路由与 A/B 诊断（Flyway V13–V15）**：支持按设备/OS/语言/跨午夜时间窗（按开窗日归属星期）收窄候选变体；提供卡方拟合优度诊断与适用性门控（条件路由或窗口内配置变更时返回 `NOT_APPLICABLE`）；新增链接标签与关键词检索、原始点击 CSV 导出（10 万行上限 + 公式中和）、可选 URLhaus 恶意域名源定时同步，以及 Webhook 聚合冲刷单调 `flush_seq`。
+- **可观测与可维护性收口**：新增 `X-Correlation-Id` 全链路响应头与日志关联、认证存储故障返回稳定 503、`stats` 同一可重复读快照查询，以及 `ClickRecordService` 点击记账 fail-open（MySQL 只读下 GET 仍返回 302）。
+- **Webhook SSRF DNS Rebinding 防护**：基于 Apache HttpClient 5 与自定义 `DnsResolver` 实现“单次解析 → 全地址校验 → 仅向已校验地址建连”，保留原 Host/SNI/TLS 证书校验并关闭重定向跟随；配套 Redis / Webhook / MySQL 只读三段故障演练脚本 `fault-drill.sh`。
+- **A/B 分流、批量 CSV 与开放能力增强（Flyway V8–V10）**：单链多目标权重分流、RFC4180 自研批量 CSV 导入（≤100 行部分成功 + 文件行号回溯 + 幂等支持）、ZXing 二维码与短时 HMAC 签名分享、UTM 写时合并、USER/TENANT 双 Scope API Key、Webhook 聚合摘要推送、多实例 Bloom/L1 Redis pub/sub 广播与 `os`/`browser` 维度分析。
+
+---
+
+## v2.0.0（2026-10-25）· 高可用读路径、Outbox 统计与安全门禁
+
+- **读路径与缓存体系**：引入 Guava Bloom 过滤器、Redis 空值缓存与 TTL 抖动、Caffeine L1 本地缓存、`SingleFlight` 并发回源合并。
+- **可靠点击管道与维度分析**：落地 Transactional Outbox（同事务落库 + Confirm/Return 投递 + 消费端 `eventId` 幂等去重 + 死信队列 + 定时对账 + 过期 `SENT` 行清理）与 `device` / `referer_host` 预聚合维度分析。
+- **限流、安全与开放能力**：全入口升级为 Redis ZSET + Lua 滑动窗口日志（采用 Redis `TIME` 消除时钟漂移）；新增 BCrypt 密码短链（先两级限流后校验）、本地域名名单门禁（BLOCK/WARN）、非人预取与预览 bot 过滤、SHA-256 API Key、AES-256-GCM 加密 HMAC Webhook。
+- **工程与观测基建**：接入 Flyway 版本化迁移、令牌守卫 `/actuator/prometheus`、自动 Provision Grafana SLO 看板与 `prod` 安全收紧配置。
+
+---
+
+## v1.0.0（2026-10-24）· 基础闭环
+
+- 完成多租户认证、短链 CRUD、写穿与延迟双删缓存、302 跳转、RabbitMQ 异步统计聚合、建链幂等与冲突重试、基础限流、Docker Compose 依赖编排与 Testcontainers CI 基线。
