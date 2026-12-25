@@ -59,8 +59,9 @@ run_dual_relay() {
   # relays skip it without blocking while draining 4 concurrent events exactly once
   # (zero N*x simultaneous duplicate publishes).
   sql "CREATE TRIGGER fixture_defer_outbox BEFORE INSERT ON lf_outbox FOR EACH ROW
-    SET NEW.next_attempt_at=NOW() + INTERVAL 25 SECOND, NEW.created_at=NOW() - INTERVAL 125 SECOND"
+    SET NEW.next_attempt_at=NOW() + INTERVAL 10 SECOND, NEW.created_at=NOW() - INTERVAL 125 SECOND"
   reconcile_fixture click 1
+  sql "DROP TRIGGER fixture_defer_outbox"
   locked_event=$(sql "SELECT event_id FROM lf_outbox")
   [[ "$locked_event" =~ ^[A-Za-z0-9-]+$ ]]
   sql "START TRANSACTION; SELECT id FROM lf_outbox WHERE event_id='$locked_event' FOR UPDATE;
@@ -75,7 +76,8 @@ run_dual_relay() {
        FROM lf_outbox WHERE status='PENDING' ORDER BY created_at" | tee "$output/event-from-alert.tsv"
   assert_sql "SELECT event_id FROM lf_outbox WHERE status='PENDING'" "$locked_event"
 
-  sql "DROP TRIGGER fixture_defer_outbox"
+  locked_due() { [[ $(sql "SELECT COUNT(*) FROM lf_outbox WHERE event_id='$locked_event' AND next_attempt_at <= NOW()") == 1 ]]; }
+  wait_for 15 locked_due
   for _ in 1 2 3 4; do
     reconcile_fixture click 1
   done
@@ -90,7 +92,7 @@ run_dual_relay() {
   # Release the row lock and confirm locked_event drains once as well.
   sql "KILL CONNECTION $lock_session"
   wait "$lock_pid" || true
-  sql "UPDATE lf_outbox SET next_attempt_at=NOW() WHERE event_id='$locked_event'"
+  sql "UPDATE lf_outbox SET next_attempt_at=NOW() WHERE event_id='$locked_event' AND status='PENDING'"
   wait_for 25 assert_sql "SELECT status FROM lf_outbox WHERE event_id='$locked_event'" SENT
   unlocked_confirmed() { [[ $(queue_ready_count linkforge.fixture.confirm) == 5 ]]; }
   wait_for 10 unlocked_confirmed
@@ -113,7 +115,7 @@ run_dual_relay() {
 
   started=$SECONDS
   docker kill "$app" >/dev/null
-  [[ $(docker inspect -f '{{.State.ExitCode}}' "$app") == 137 ]]
+  [[ $(docker wait "$app") == 137 ]]
 
   processing_visible() {
     sample_after "$lease_sample" "$output/processing-lease.metrics" || return 1
