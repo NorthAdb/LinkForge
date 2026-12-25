@@ -37,4 +37,4 @@
 - **版本化投放、对账与 RabbitMQ 4.4.1 升级（2026-12）**：引入 `lf_link_version` 快照、草稿预览、版本回滚、点击按版本归因、独立事件对账脚本、Chromium 端到端回归与同机 Linux 性能对照。
 - **会话安全、动态路由与开放能力（2026-11）**：落地 Access/Refresh 原子轮换、租户邀请与 RBAC、动态条件路由、A/B 卡方适用性门控、SSRF 钉死 Webhook 与 Prometheus/Grafana SLO 监控栈。
 
-> 详细历史迭代记录见 [CHANGELOG](../reference/changelog.md)；完整阶段测试与验收日志归档于 [`docs/study/source-learning/2027-spring-review/development-plan.md`](../study/source-learning/2027-spring-review/development-plan.md#交付状态与合并验证)。
+> 详细历史迭代记录见 [CHANGELOG](../reference/changelog.md)；完整阶段测试与验收日志归档于 [`docs/study/evidence/development-plan.md`](../study/evidence/development-plan.md#交付状态与合并验证)。

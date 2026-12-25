@@ -38,4 +38,4 @@
 
 ## 🎓 学习笔记与面试归档 (`docs/study/`)
 
-- [学习与面试资料索引](study/README.md)：包含 15 模块源码精读课程（`source-learning/`）、Java/中间件知识库（`learning/`）、简历与演示讲稿（`interview/`）及历史阶段开发日志（`progress.md`）。
+- [学习与面试资料索引](study/README.md)：包含 LinkForge `v3.1.0` 9 章全景源码串联教材与 128 题映射（`handbook/`）、无屏技术面口述与简历（`interview/`）、阶段验收证据（`evidence/`）及历史开发日志（`progress.md`）。

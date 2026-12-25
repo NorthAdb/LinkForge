@@ -35,7 +35,7 @@
 
 ### 优化前历史同机对照（`bf25a2b` vs `03939fa`）
 
-提交 `03939fa` 与 `bf25a2b`（引入 `RoutingSnapshotCache` L1 之前）在同一台 Ubuntu 24.04 GitHub runner 上交替执行。宿主使用 Intel Xeon 6975P-C、4 vCPU、约 15.3 GiB，Linux `7.0.0-1018-aws` x86_64。应用为 Temurin 17.0.21.1，限 2 CPU / 1 GiB，堆 256–512 MiB。MySQL 使用 2 CPU / 2 GiB 和 tmpfs。Redis、RabbitMQ 与 Node 负载均在同一 Docker bridge，资源与 [Linux 跳转基线](../study/source-learning/2027-spring-review/batch-1-evidence.md#linux-跳转基线) 相同。历史基线样本使用 AMD 宿主，此处重跑旧包以确保同机可比。[原始日志和镜像 ID](https://github.com/NorthAdb/LinkForge/actions/runs/46880120522/job/143460524700)
+提交 `03939fa` 与 `bf25a2b`（引入 `RoutingSnapshotCache` L1 之前）在同一台 Ubuntu 24.04 GitHub runner 上交替执行。宿主使用 Intel Xeon 6975P-C、4 vCPU、约 15.3 GiB，Linux `7.0.0-1018-aws` x86_64。应用为 Temurin 17.0.21.1，限 2 CPU / 1 GiB，堆 256–512 MiB。MySQL 使用 2 CPU / 2 GiB 和 tmpfs。Redis、RabbitMQ 与 Node 负载均在同一 Docker bridge，资源与 [Linux 跳转基线](../study/evidence/batch-1-evidence.md#linux-跳转基线) 相同。历史基线样本使用 AMD 宿主，此处重跑旧包以确保同机可比。[原始日志和镜像 ID](https://github.com/NorthAdb/LinkForge/actions/runs/46880120522/job/143460524700)
 
 每版每组跑 3 次，每次并发 10、预热 100、采样 500，100% 请求访问同一已存在普通短链。每次同时检查 HTTP 302 与完整 Location。下表为中位数 [最小, 最大]，单位见表头。
 

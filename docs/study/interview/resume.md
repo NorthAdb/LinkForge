@@ -60,7 +60,7 @@
 - **短链生命周期与动态路由**：`ShortLinkService` 拆分为 `ShortLinkCrudService`（`@PreDestroy` 关闭清理池）、`RedirectResolutionService`、`LinkRoutingVersionService`、`LinkBulkImportService`；`utf8mb4_0900_bin` 区分大小写短码 + 唯一索引防撞；≤10 变体 + 动态条件（设备/OS/语言/跨午夜开窗日时间窗）；A/B 卡方拟合优度 + Wilson 95% CI；自研 RFC4180 CSV 导入与 `StreamingResponseBody` 10 万行防公式注入流式导出 + V23 UV 覆盖索引。
 - **实证与压测材料索引**：
   - [Linux 同机跳转性能对照（含 P0 前后 0 次快照查库对比）](../../benchmarks/redirect-benchmark.md#linux-同机跳转对照)
-  - [并发编辑/停用/回滚验收](../source-learning/2027-spring-review/batch-2-evidence.md) · [独立对账与浏览器回归](../source-learning/2027-spring-review/batch-3-evidence.md)
-  - [双 Relay 恢复与积压告警](../source-learning/2027-spring-review/batch-4-evidence.md) · [RabbitMQ 4.4.1 冷恢复](../source-learning/2027-spring-review/batch-5-evidence.md) · [建链事务幂等](../source-learning/2027-spring-review/p2-create-idempotency-evidence.md)
+  - [并发编辑/停用/回滚验收](../evidence/batch-2-evidence.md) · [独立对账与浏览器回归](../evidence/batch-3-evidence.md)
+  - [双 Relay 恢复与积压告警](../evidence/batch-4-evidence.md) · [RabbitMQ 4.4.1 冷恢复](../evidence/batch-5-evidence.md) · [建链事务幂等](../evidence/p2-create-idempotency-evidence.md)
 
 </details>

@@ -70,7 +70,7 @@ Schema 全部版本化管理于 `src/main/resources/db/migration/`（V1–V23）
   1. 停止应用与旧 RabbitMQ，完整备份数据卷与定义导出。
   2. 保持原 Erlang 节点名（`RABBITMQ_NODENAME`），先经 **RabbitMQ 4.2.9** 过渡启动并完成特性标志（feature flags）升级。
   3. 再升级至 **4.4.1** 并确认队列、交换机与持久化消息完整恢复。
-- 详细过渡步骤、冷恢复命令与校验日志见 [RabbitMQ 升级与冷恢复验证记录](../study/source-learning/2027-spring-review/batch-5-evidence.md#t14--rabbitmq-升级和冷恢复)（对应 CI 任务 `rabbit-migration`）。
+- 详细过渡步骤、冷恢复命令与校验日志见 [RabbitMQ 升级与冷恢复验证记录](../study/evidence/batch-5-evidence.md#t14--rabbitmq-升级和冷恢复)（对应 CI 任务 `rabbit-migration`）。
 
 ---
 
