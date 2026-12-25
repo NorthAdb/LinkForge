@@ -1,34 +1,12 @@
 # LinkForge 路线图与待办（Backlog）
 
-本页记录 LinkForge 后续工程与扩展性优化计划（P2/P3）、已登记但未排期的功能演进项，以及当前明确不做（Non-Goals）的边界。历史阶段交付与验收记录见 [变更日志](../reference/changelog.md) 与 [性能对照报告](../benchmarks/redirect-benchmark.md)。
+本页记录 LinkForge 后续工程与扩展性优化计划（P3）、已登记但未排期的功能演进项，以及当前明确不做（Non-Goals）的边界。历史阶段交付与验收记录见 [变更日志](../reference/changelog.md) 与 [性能对照报告](../benchmarks/redirect-benchmark.md)。
 
-## 后续优化计划（P2）
-
-在完成核心链路加固后，后续工程与可扩展性优化按优先级分为三档推进：
-
-### 高优先级（P2-A · 吞吐与安全收口）
+## 后续优化计划（P3 · 可观测与细碎边界卫生）
 
 | 序号 | 领域 | 优化项 | 目标与预期收益 |
 |------|------|--------|----------------|
-| 1 | **异步管道吞吐** | `ClickOutboxRelay` 解除单周期 1 批（50 events/s）上限 | 将单轮次单批拉取改为有界循环排空（`while` 连续拉取直至空批或达到单周期最大轮次），消除突发点击流量下的 Outbox 人工吞吐天花板 |
-| 2 | **运维安全边界** | `BloomAdminController`（`POST /api/admin/bloom/rebuild`）收紧为平台级运维凭证/角色 | 不再对任意自助注册租户的 `ADMIN` 开放全局 Bloom 重建，避免跨租户触发全局全表扫描与内存重建 |
-| 3 | **安全门禁效能与配置卫生** | `PhishingPolicy.reload()` 改为基于原始配置重建，优化 `TargetPolicy.matchesAny()` 查找复杂度并清理死配置 | 修复配置文件删行后重载不生效的问题；将 `TargetPolicy.matchesAny()` 从 `O(N)` 全量扫描优化为按域名后缀逐级 `HashSet` 查表 `O(labels)`；清理未使用的 `reject-userinfo` 死配置 |
-| 4 | **导出内存安全** | `ClickStatsService.exportClicks()` 改为 `StreamingResponseBody` 流式导出 | 按批分页流式写出 CSV 响应，消除单次 10 万行全量堆内存 `StringBuilder` 拼接带来的 OOM 风险 |
-
-### 中优先级（P2-B · 架构可维护性与多实例扩展）
-
-| 序号 | 领域 | 优化项 | 目标与预期收益 |
-|------|------|--------|----------------|
-| 5 | **服务拆分与生命周期** | 拆分 `ShortLinkService`（1,565 行）并补齐后台线程池优雅关闭 | 按职责拆分为 `ShortLinkCrudService`、`RedirectResolutionService`、`LinkRoutingVersionService`、`LinkBulkImportService`；为后台延迟清理线程池补充 `@PreDestroy` 优雅停机 |
-| 6 | **多实例协调与并发投递** | `OutboxMapper` 与 `WebhookDeliveryMapper` 升级为 `FOR UPDATE SKIP LOCKED` / 租约认领，并为 Webhook 引入有界并发池 | 消除多实例部署下的重复投递与失败重试 N 倍消耗；通过有界并发工作池消除慢/超时下游引发的跨租户 Webhook 队头阻塞 |
-| 7 | **统计存储与 UV 扩展** | 评估清理或复用“只写不读”的 `lf_click_daily` 表，优化 UV 索引与高基数演进 | 评估下线或复用 `lf_click_daily`（若清理需同步更新 3 个故障/对账演练脚本）；为 `lf_click_log` 增补 `(link_id, clicked_at, ip)` 覆盖索引，并规划高基数场景下的 Redis HyperLogLog UV 演进方案 |
-| 8 | **SSRF 与鉴权边界补全** | 补齐特殊 IPv6 保留段、修复 `PinnedDnsResolver` 字面量处理并补齐投递索引与登录并发窗口 | Webhook SSRF 补充拦截 `64:ff9b:1::/48`、`2001::/32`、`::ffff:0:0:0/96` 等特殊 IPv6 保留段；修复 `PinnedDnsResolver` 对 IPv6 字面量方括号 `[...]` 的处理；补充 `lf_webhook_delivery(endpoint_id, id)` 索引；收紧登录验密与建会话之间的并发窗口 |
-
-### 低优先级（P3 · 可观测与细碎边界卫生）
-
-| 序号 | 领域 | 优化项 | 目标与预期收益 |
-|------|------|--------|----------------|
-| 9 | **可观测与边界细节** | 补齐 `HttpUriTagAllowList` 路径白名单并修复多处细碎一致性边界 | 补齐 `HttpUriTagAllowList` 遗漏的约 18 个接口路径（消除 Prometheus `uri="UNKNOWN"` 折叠）；修复 `WebhookService` 密钥掩码切片；统一点击统计与 API Key 配额时区口径；补齐密码短链 `unlock()` 密码 `.trim()` 与固定窗口限流的原子性及降级指标 |
+| 1 | **可观测与边界细节** | 补齐 `HttpUriTagAllowList` 路径白名单并修复多处细碎一致性边界 | 补齐 `HttpUriTagAllowList` 遗漏的约 18 个接口路径（消除 Prometheus `uri="UNKNOWN"` 折叠）；修复 `WebhookService` 密钥掩码切片；统一点击统计与 API Key 配额时区口径；补齐密码短链 `unlock()` 密码 `.trim()` 与固定窗口限流的原子性及降级指标 |
 
 ## 开放登记项（未排期）
 
@@ -51,7 +29,12 @@
 
 ## 近期已闭环里程碑
 
-- **核心链路加固（2026-12）**：修复跳转热路径 Bloom/空值缓存检查顺序并引入不可变版本快照本地 L1 缓存；修复 Bloom 重建竞态与非法解锁 Cookie 500；收紧 API Key 对 `/api/auth/logout-all` 与 `/api/auth/change-password` 的越权访问；加固 `X-Forwarded-For` 右侧解析与长度钳制；为列表分页与对账查询补充复合索引（Flyway V22）及对账时间窗口上限。
+- **多实例扩展、吞吐收口与架构治理（2026-12，Flyway V23）**：
+  - **Outbox 与 Webhook 多实例租约 + 吞吐解除天花板**：`ClickOutboxRelay` 升级为 `FOR UPDATE SKIP LOCKED` 短事务租约认领与单周期有界多批排空（默认上限 20 批）；`WebhookDeliveryRelay` 升级为 `FOR UPDATE SKIP LOCKED` 租约认领 + 有界并发线程池（默认 8）与防溢出指数退避，消除多实例重复投递与慢下游队头阻塞；`BacklogGauges` 同步计入 `PENDING + PROCESSING` 租约中行防假零抖动。
+  - **10 万行流式 CSV 导出与 UV 覆盖索引**：`GET /api/links/{code}/clicks/export` 改为 `StreamingResponseBody` 千行游标分批流式写出（前置索引溢出探测 `X-Export-Truncated`），消除大导出堆内存 OOM；V23 新增 `lf_click_log (link_id, clicked_at, ip)` 覆盖索引与 `lf_webhook_delivery (endpoint_id, id)` 索引，保留并明确 `lf_click_daily` 的异步对账角色并清理无用 `selectRange`。
+  - **核心服务拆分与优雅停机**：将原 1,614 行 `ShortLinkService` 拆分为 `ShortLinkCrudService`（含 `@PreDestroy` 延迟清理池优雅关闭）、`RedirectResolutionService`、`LinkRoutingVersionService` 与 `LinkBulkImportService`，原类保留为 120 行薄门面。
+  - **安全门禁效能与深度边界补全**：`BloomAdminController` 收紧为租户 `ADMIN` JWT + 平台 `X-Admin-Token` 常量时间比对（默认 fail-closed）；`PhishingPolicy.reload()` 基于不可变基础配置与当前文件重建修复删行不生效，`TargetPolicy.matchesAny()` 优化为 `O(labels)` 后缀查表并清理死配置 `reject-userinfo`；Webhook SSRF 补齐 SIIT / NAT64 / Teredo / Discard / Documentation 6 类 IPv6 保留段并修复 `PinnedHttpSender` IPv6 `[...]` 字面量匹配；`SessionService.startSession()` 在用户行锁内复核 `token_version` 与 `password_hash`，关闭登录验密到建会话并发窗口。
+- **核心链路加固（2026-12，Flyway V22）**：修复跳转热路径 Bloom/空值缓存检查顺序并引入不可变版本快照本地 L1 缓存（同机 Linux 验证热路径 `lf_link_version` 查库降至 `0/500`）；修复 Bloom 重建竞态与非法解锁 Cookie 500；收紧 API Key 对 `/api/auth/logout-all` 与 `/api/auth/change-password` 的越权访问；加固 `X-Forwarded-For` 右侧解析与长度钳制；为列表分页与对账查询补充复合索引（Flyway V22）及对账时间窗口上限。
 - **单条建链 MySQL 事务幂等（2026-12）**：通过 Flyway V21 将单条建链幂等结果与短链及初始版本纳入同一 MySQL 事务，Redis 停服时仍可稳定重放。
 - **版本化投放、对账与 RabbitMQ 4.4.1 升级（2026-12）**：引入 `lf_link_version` 快照、草稿预览、版本回滚、点击按版本归因、独立事件对账脚本、Chromium 端到端回归与同机 Linux 性能对照。
 - **会话安全、动态路由与开放能力（2026-11）**：落地 Access/Refresh 原子轮换、租户邀请与 RBAC、动态条件路由、A/B 卡方适用性门控、SSRF 钉死 Webhook 与 Prometheus/Grafana SLO 监控栈。

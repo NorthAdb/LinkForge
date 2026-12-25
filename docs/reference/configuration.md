@@ -53,6 +53,7 @@
 | `LINKFORGE_BLOOM_ENABLED` | `true` | 是否启用进程内 Guava Bloom 过滤器前置防穿透 |
 | `LINKFORGE_BLOOM_EXPECTED_INSERTIONS` / `_FPP` | `100000` / `0.0001` | Bloom 预期容量与误判率 |
 | `LINKFORGE_BLOOM_REBUILD_ENABLED` / `_REBUILD_INTERVAL_MS` | `true` / `86400000` | Bloom 双缓冲原子重建开关与定时周期（默认 24h） |
+| `LINKFORGE_ADMIN_OPS_TOKEN` | 空 | 平台运维凭证：`POST /api/admin/bloom/rebuild` 除租户 `ADMIN` JWT 外须携带匹配的 `X-Admin-Token` 头（留空时 fail-closed 返回 403） |
 | `LINKFORGE_CACHE_BUS_ENABLED` | `true` | Redis pub/sub 多实例 Bloom `put` 与 L1 失效广播总线开关 |
 | `LINKFORGE_L1_ENABLED` / `_MAXIMUM_SIZE` / `_TTL_SECONDS` | `true` / `10000` / `10` | 本进程 Caffeine L1 开关与容量；`RoutingSnapshotCache`（不可变版本快照 L1，10m 空闲过期）同步复用 `ENABLED` 与 `MAXIMUM_SIZE` |
 | `LINKFORGE_SINGLEFLIGHT_ENABLED` / `_WAIT_TIMEOUT_MS` | `true` / `500` | 同进程 `(code, linkVersion)` 冷快照合并回源开关与等待超时 |
@@ -69,6 +70,7 @@
 | `LINKFORGE_ASYNC_CLICK_ENABLED` | `true` | 是否启用 Outbox + RabbitMQ 异步点击管道 |
 | `LINKFORGE_MQ_RELAY_ENABLED` | `true` | Outbox Relay 定时投递开关 |
 | `LINKFORGE_MQ_RELAY_BATCH_SIZE` / `_FIXED_DELAY_MS` / `_INITIAL_DELAY_MS` / `_MAX_ATTEMPTS` | `100` / `2000` / `3000` / `30` | Relay 单批条数、轮询间隔、初始延迟与最大重试次数 |
+| `LINKFORGE_MQ_RELAY_MAX_BATCHES_PER_TICK` / `_LEASE_SECONDS` | `20` / `60` | Relay 单轮有界多批排空最大批数与 `FOR UPDATE SKIP LOCKED` 租约时长（秒） |
 | `LINKFORGE_MQ_RECONCILE_FIXED_DELAY_MS` | `30000` | `ClickLogReconciler` 对账安全网轮询间隔（仅 `sync` 开启时生效） |
 | `LINKFORGE_MQ_RECONCILE_LOOKBACK_HOURS` | `168` | `ClickLogReconciler` 有界回看窗口小时数（默认 7 天，`<=0` 自动回退 168，配合 V22 索引防全表扫描） |
 | `LINKFORGE_CLICK_FILTER_ENABLED` / `_PREFETCH_ENABLED` / `_BOT_UA_TOKENS` | `true` / `true` / 21 个具名 Bot | 非人点击（预取与预览 Bot）跳过计数配置；`_BOT_UA_TOKENS` 逗号分隔整表覆盖 |
@@ -88,6 +90,7 @@
 | `LINKFORGE_APIKEY_QUOTA_PER_MINUTE` / `_PER_DAY` / `_MAX_ACTIVE` | `120` / `10000` / `10` | API Key 默认分钟滑窗、自然日配额与单用户最大活跃数 |
 | `LINKFORGE_WEBHOOK_ENABLED` / `_SECRET_KEY` | `true` / 空 | Webhook 开关与 AES-256-GCM 静态加密主密钥（32 字节 Base64） |
 | `LINKFORGE_WEBHOOK_RELAY_FIXED_DELAY_MS` / `_MAX_ATTEMPTS` / `_ALLOW_PRIVATE_TARGETS` | `2000` / `8` / `false` | Webhook 投递间隔、最大重试次数与私网目标测试开关（生产必须 `false`） |
+| `LINKFORGE_WEBHOOK_RELAY_CONCURRENCY` / `_LEASE_SECONDS` | `8` / `60` | Webhook Relay 有界并发投递线程数（1..32）与 `FOR UPDATE SKIP LOCKED` 租约时长（秒） |
 | `LINKFORGE_WEBHOOK_AGGREGATE_MAX_PARTS` / `_SWEEP_FIXED_DELAY_MS` / `_SWEEP_INITIAL_DELAY_MS` | `10` / `5000` / `3000` | 聚合摘要单窗最大续篇数与封窗扫表节奏 |
 | `LINKFORGE_PUBLIC_BASE_URL` | `http://localhost:8080` | QR 二维码码面与短时分享链的对外访问 Origin |
 | `LINKFORGE_QR_SHARE_SECRET` | 空 | QR 短时分享签名密钥（留空时由 `JWT_SECRET` 域分离派生） |

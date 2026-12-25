@@ -9,7 +9,7 @@
   <a href="https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml"><img src="https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/Java-17-orange?style=flat-square" alt="Java 17">
   <img src="https://img.shields.io/badge/Spring_Boot-3.3.5-6DB33F?style=flat-square" alt="Spring Boot 3.3.5">
-  <img src="https://img.shields.io/badge/Flyway-V1--V22-CC0200?style=flat-square" alt="Flyway V1-V22">
+  <img src="https://img.shields.io/badge/Flyway-V1--V23-CC0200?style=flat-square" alt="Flyway V1-V23">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License: MIT"></a>
 </p>
 
@@ -28,13 +28,13 @@
 
 | 领域 | 核心机制与工程亮点 | 详细文档 |
 |------|--------------------|----------|
-| **多租户与鉴权** | Access(1h) + Refresh(30d) 单次原子轮换与重用撤族；`token_version` 即时吊销；敏感接口严格 JWT-only；租户邀请、ADMIN/MEMBER RBAC 与行锁防并发降级最后管理员 | [安全与认证设计](docs/architecture/security-and-auth.md) |
+| **多租户与鉴权** | Access(1h) + Refresh(30d) 单次原子轮换与重用撤族；`token_version` 即时吊销与登录锁内 `token_version`/`password_hash` 复核防并发窗口；敏感接口严格 JWT-only；租户邀请、ADMIN/MEMBER RBAC 与行锁防并发降级最后管理员 | [安全与认证设计](docs/architecture/security-and-auth.md) |
 | **短链与版本发布** | 区分大小写短码、MySQL 同事务建链幂等（含密码指纹防复用）、租户索引分页与标签检索、RFC4180 批量 CSV 导入（部分成功 + 行号回溯）；规则草稿预览、版本发布与安全回滚 | [路由与版本一致性](docs/architecture/redirect-and-versioning.md) |
 | **动态路由与 A/B** | 单码多目标（≤10）权重分流，支持按设备/OS/语言/跨午夜时间窗收窄候选；卡方拟合诊断与适用性门控（防条件路由或配置变更失真） | [路由与版本一致性](docs/architecture/redirect-and-versioning.md) |
-| **高可靠点击管道** | Transactional Outbox 同事务落库 + RabbitMQ Confirm/Return 投递 + 消费端 `eventId` 幂等去重 + 死信隔离 + 有界索引对账安全网；支持按生效版本与多维分桶查询 | [点击统计与 Outbox](docs/architecture/click-outbox-pipeline.md) |
-| **限流与安全门禁** | Redis ZSET + Lua 滑动窗口日志（Redis `TIME` 消除时钟漂移 + `Retry-After`）；右侧可信 XFF 解析与限长；BCrypt 密码短链（先限流后校验）；本地域名门禁 + 可选 URLhaus feed；非人预取/Bot 过滤 | [安全与认证设计](docs/architecture/security-and-auth.md) |
-| **开放集成与物料** | USER/TENANT 双 Scope API Key（SHA-256 存储 + 双窗配额）；HMAC + AES-256-GCM 加密 Webhook（支持逐次/单调序号聚合摘要 + 自定义 `DnsResolver` 封堵 DNS Rebinding SSRF）；ZXing 二维码与短时签名分享 | [API 参考](docs/reference/api-reference.md) |
-| **可观测与运维** | 令牌守卫 `/actuator/prometheus`、自动 Provision Grafana SLO 看板、Outbox/Webhook 最老积压告警、`X-Correlation-Id` 全链路日志关联、Flyway V1–V22 与 `prod` 安全收紧 | [可观测性指南](docs/guides/observability.md) |
+| **高可靠点击管道** | Transactional Outbox 同事务落库 + `FOR UPDATE SKIP LOCKED` 租约认领与有界多批排空 + RabbitMQ Confirm/Return 投递 + 消费端 `eventId` 幂等去重 + 死信隔离 + 有界索引对账；支持流式 10 万行 CSV 导出与覆盖索引统计 | [点击统计与 Outbox](docs/architecture/click-outbox-pipeline.md) |
+| **限流与安全门禁** | Redis ZSET + Lua 滑动窗口日志（Redis `TIME` 消除时钟漂移 + `Retry-After`）；右侧可信 XFF 解析与限长；BCrypt 密码短链（先限流后校验）；`O(labels)` 本地域名门禁 + 可选 URLhaus feed；非人预取/Bot 过滤 | [安全与认证设计](docs/architecture/security-and-auth.md) |
+| **开放集成与物料** | USER/TENANT 双 Scope API Key（SHA-256 存储 + 双窗配额）；HMAC + AES-256-GCM 加密 Webhook（`SKIP LOCKED` 租约 + 有界并发池 + 聚合摘要 + 自定义 `DnsResolver` 与 IPv6 保留段封堵 SSRF）；ZXing 二维码与短时签名分享 | [API 参考](docs/reference/api-reference.md) |
+| **可观测与运维** | 令牌守卫 `/actuator/prometheus`、平台 `X-Admin-Token` 运维门禁、自动 Provision Grafana SLO 看板、Outbox/Webhook 最老积压告警、`X-Correlation-Id` 全链路日志关联、Flyway V1–V23 与 `prod` 安全收紧 | [可观测性指南](docs/guides/observability.md) |
 
 ---
 
@@ -77,7 +77,7 @@ flowchart LR
 
 **异步点击管道（3 步最终一致）**
 1. **同事务 Outbox**：点击明细与 `lf_outbox(PENDING)` 同事务提交，热路径零 MQ I/O。
-2. **Confirm + Return 可靠投递**：`ClickOutboxRelay` 仅在收到 Broker ACK 且未触发路由退回时标记 `SENT`，失败指数退避重试；过期 `SENT` 行定时清理。
+2. **租约认领与 Confirm + Return 可靠投递**：`ClickOutboxRelay` 通过 `FOR UPDATE SKIP LOCKED` 短事务认领租约并在单轮内有界多批排空，仅在收到 Broker ACK 且未触发路由退回时标记 `SENT`，失败指数退避重试；过期 `SENT` 行定时清理。
 3. **幂等聚合与有界对账**：`ClickEventConsumer` 依托 `lf_consumed_event` 唯一索引实现至少一次投递下的单次聚合、多维预聚合与 Webhook 入队；`ClickLogReconciler` 结合 Flyway V22 复合索引与默认 7 天回看窗口提供安全网兜底。
 
 ---
@@ -87,7 +87,7 @@ flowchart LR
 | 验证维度 | 实测覆盖与交付证据 | 详细报告 |
 |----------|--------------------|----------|
 | **自动化测试** | 530+ 单元与 Testcontainers（MySQL/Redis/RabbitMQ）集成测试 + Node 契约 + Playwright Chromium 真实浏览器回归（CI 全量门禁） | [运维与 CI 指南](docs/guides/operations-and-drills.md) |
-| **同机 Linux 基准** | 2 CPU / 1 GiB 限额、并发 10 交替三轮实测（1500/1500 零错）：热 HEAD P95 `61.1ms`、默认 GET P95 `67.9ms`、仅 Outbox GET P95 `65.5ms`；附慢库回源放大实验 | [性能压测报告](docs/benchmarks/redirect-benchmark.md) |
+| **同机 Linux 基准** | 2 CPU / 1 GiB 限额、并发 10 交替三轮实测（1500/1500 零错，`d30aea1`）：热 HEAD `293.2 req/s`（P95 `64.5ms`）、默认 GET `231.3 req/s`（P95 `72.6ms`）、仅 Outbox GET `255.7 req/s`（P95 `67.6ms`）；不可变快照 L1 使热路径 `lf_link_version` 查库降至 `0/500` | [性能压测报告](docs/benchmarks/redirect-benchmark.md) |
 | **故障与恢复演练** | `fault-drill.sh`（Redis 停服 / Webhook 5xx / MySQL 只读）、`outbox-drill.sh`、双 Relay 恢复、独立事件对账 `reconcile-clicks.mjs` 与 RabbitMQ `3.13.7 → 4.2.9 → 4.4.1` 升级冷恢复 | [运维与演练指南](docs/guides/operations-and-drills.md) |
 | **可观测性栈** | 令牌守卫 `/actuator/prometheus`、自动 Provision Grafana SLO 看板、Outbox 最老积压与采样停滞双告警、`X-Correlation-Id` 全链路关联 | [可观测性指南](docs/guides/observability.md) |
 

@@ -83,7 +83,7 @@
 | `GET` | `/api/links/{code}/stats/versions` | JWT / API Key | 按实际生效路由版本归因统计（`days=7`，可选 `version`；返回 `from`、`asOf`、`timezone`、`totalClicks` 与 `buckets`） |
 | `GET` | `/api/links/{code}/stats/ab-report?days=7` | JWT / API Key | A/B 抽签分布卡方拟合优度诊断（含 Wilson 95% CI、p 值与适用性门控 `NOT_APPLICABLE` 理由码） |
 | `GET` | `/api/links/{code}/clicks?page=&size=` | JWT / API Key | 分页查看原始点击明细（时间 / IP / UA / Referer / 变体 / 版本） |
-| `GET` | `/api/links/{code}/clicks/export?days=30` | JWT / API Key | 导出原始点击明细 CSV（`days` 1..90，上限 10 万行，超限返回 `X-Export-Truncated` 头并含公式中和） |
+| `GET` | `/api/links/{code}/clicks/export?days=30` | JWT / API Key | 流式导出原始点击明细 CSV（`StreamingResponseBody`，`days` 1..90，上限 10 万行，前置探测 `X-Export-Truncated` 头并含公式中和） |
 
 ---
 
@@ -103,7 +103,7 @@
 |------|------|------|------|
 | `POST` / `GET` / `DELETE` | `/api/keys`、`/api/keys/{id}` | **仅 JWT** | 创建/查询/吊销 API Key；`TENANT` Scope 仅租户 `ADMIN` 可签发；明文仅创建时展示一次 |
 | `POST` / `GET` / `PUT` / `DELETE` | `/api/webhooks`、`/api/webhooks/{id}` | **仅 JWT** | 管理租户点击 Webhook（支持 `PER_CLICK` 与 `AGGREGATE` 模式及密钥轮换） |
-| `POST` | `/api/admin/bloom/rebuild` | JWT (`ADMIN`) | 手动触发本实例 Bloom 过滤器旁路无阻塞重建 |
+| `POST` | `/api/admin/bloom/rebuild` | JWT (`ADMIN`) + `X-Admin-Token` | 手动触发本实例 Bloom 过滤器旁路无阻塞重建（须匹配 `LINKFORGE_ADMIN_OPS_TOKEN`，未配置 fail-closed 返回 403） |
 | `GET` | `/actuator/health` | 公开（`prod` 鉴权） | 应用及 MySQL / Redis / RabbitMQ 健康探针 |
 | `GET` | `/actuator/metrics/**` | JWT | Micrometer 运行时指标查询 |
 | `GET` | `/actuator/prometheus` | Scrape Token | Prometheus 抓取端点（`Authorization: Bearer <LINKFORGE_METRICS_SCRAPE_TOKEN>`，未配则 fail-closed 401） |

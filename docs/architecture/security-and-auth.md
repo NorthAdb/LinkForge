@@ -13,9 +13,11 @@
 - **全局锁序原子撤销**：Refresh 轮换、单点登出、`logout-all`、改密、管理员重置及成员禁用/删除均在用户行锁内串行执行，`token_version` 采用 SQL 原子自增，杜绝“并发轮换复活已撤销会话”竞态。
 - **认证存储故障语义**：当认证过滤器回查用户或 API Key 遇数据库异常时，稳定返回 **`503`**（`authentication store unavailable`），既不误报 `401` 误导客户端登出，也不泄漏容器 `500` 堆栈；公开无凭据接口不查库、不受影响。
 
-### 登录防护与敏感接口隔离
+### 登录防护、并发窗口收口与敏感接口隔离
 - **双桶限流与恒定时序**：登录同时受 IP 桶（5 次 / 10 分钟）与账号桶（租户+用户名，5 次 / 10 分钟）限制，任一桶满返回 `429`。无论账号是否存在或已禁用，失败路径恒执行一次 BCrypt 计算，消除时序侧信道。
+- **登录验密到建会话 TOCTOU 收口**：`AuthService.login()` 验密通过后返回携带验密前 `tokenVersion` 与 `passwordHash` 的 `UserAccount`，随后 `SessionService.startSession(userId, expectedTokenVersion, expectedPasswordHash, request)` 在获取用户行锁（`SELECT ... FOR UPDATE`）后再次校验账号活跃状态、`token_version` 与 `password_hash`。若在慢速 BCrypt 校验与创建会话之间发生了并发 `logout-all`、改密或禁用操作，直接拒绝返回 `401` 且不写入任何 Refresh Token。
 - **JWT-only 敏感接口隔离**：`SecurityConfig` 显式要求 `/api/auth/logout-all` 与 `/api/auth/change-password` 必须具备 `ROLE_USER`（且 `AuthController` 二次防御性校验 `apiKeyScope == null`）。未认证返回 `401`，API Key（`ROLE_API_KEY`）调用返回 `403`，避免业务集成密钥越权吊销交互会话或修改密码。
+- **平台级运维凭证门禁（`BloomAdminController`）**：全局 Bloom 手动重建接口 `POST /api/admin/bloom/rebuild` 在保留租户 `ADMIN` JWT 校验的基础上，强制要求配置非空 `LINKFORGE_ADMIN_OPS_TOKEN` 并与请求头 `X-Admin-Token` 常量时间（`MessageDigest.isEqual`）比对一致；未配置时 fail-closed 返回 `403`，避免任意自助注册租户管理员跨租户触发全表扫描与全局 Bloom 重建。
 
 ---
 
@@ -58,8 +60,8 @@
 
 ### 本地域名名单门禁
 - **定位与边界**：LinkForge 面向合法短链投放，提供的是“本地域名名单门禁 + userinfo 伪装拦截”，而非外部实时信誉扫描引擎（跳转热路径零外部网络调用）。
-- **匹配机制**：规范化 host（去尾点、小写、IDN punycode）后按 label 边界后缀匹配，`BLOCK` 优先于 `WARN`；对 `https://paypal.com@evil.com` 类 userinfo 伪装在建链/改链时直接 `400` 拒绝、对存量链跳转展示 `WARN` 警示页。
-- **热加载与可选恶意源**：支持环境变量与本地名单文件按 mtime 热加载（坏文件保留旧快照）；可选开启 `LINKFORGE_MALICIOUS_FEED_ENABLED=true` 定时同步 URLhaus hostfile 落库并合入内存 `BLOCK` 快照，`last_success` 严格记录快照成功应用时刻。
+- **匹配机制**：`TargetPolicy` 规范化 host（去尾点、小写、IDN punycode）后按 label 边界逐级后缀查 `Set`，时间复杂度 **`O(labels)`**（零逐条前缀拼接与全表扫描），`BLOCK` 优先于 `WARN`；对 `https://paypal.com@evil.com` 类 userinfo 伪装在建链/改链时始终 `400` 拒绝、对存量链跳转展示 `WARN` 警示页。
+- **热加载与可选恶意源**：`PhishingPolicy` 启动时固定基础配置集合（`baseBlock`/`baseWarn`），`reload()` 按文件 `FileTime` 变更重新解析名单文件并仅与基础集合合并（配置文件删行即时生效，文件不可读或消失时 fail-safe 保留旧快照）；可选开启 `LINKFORGE_MALICIOUS_FEED_ENABLED=true` 定时同步 URLhaus hostfile 落库并合入内存 `BLOCK` 快照，`last_success` 严格记录快照成功应用时刻。
 - **页面安全头**：拦截页（403）与警示页（200）均零 JS、零外链资源、全动态值 HTML 转义，并附带 `Content-Security-Policy: default-src 'none'`。
 - **判定优先级**：`域名 BLOCK (403)` → `密码锁 (200/401)` → `域名 WARN (200)` → `非人点击跳过判断` → `302 跳转`。
 
@@ -72,9 +74,10 @@
 - 支持 `USER`（默认，仅本人资源）与 `TENANT`（仅租户 `ADMIN` 可签发，租户内资源可读改删查，写操作仍记创建者）双 Scope。
 - 权限白名单限定 `/api/links/**`；访问 `/api/keys/**`、`/api/webhooks/**`、`/api/auth/logout-all`、`/api/auth/change-password`、`/actuator/**` 均拒绝 `403`。
 
-### Webhook 加密、签名与 DNS Rebinding 防护
+### Webhook 加密、并发投递与 DNS Rebinding 防护
 - **静态加密与防重放**：Endpoint Secret 采用 AES-256-GCM 加密落库（主密钥 `LINKFORGE_WEBHOOK_SECRET_KEY`）；投递携带 `X-LinkForge-Event-Id`、`X-LinkForge-Timestamp`（±300s 容差）与 `X-LinkForge-Signature: v1=HMAC-SHA256(secret, ts + "." + rawBody)`；Payload 最小化，不含原始 IP 与完整 UA/Referer。
+- **多实例租约认领与有界并发投递（Flyway V23）**：`WebhookDeliveryRelay` 在短事务中通过 `FOR UPDATE SKIP LOCKED` 认领到期 `PENDING` 行与租约过期 `PROCESSING` 行（使用 DB 时钟 `locked_until` + `idx_webhook_del_status_lock` 索引，`LINKFORGE_WEBHOOK_RELAY_LEASE_SECONDS` 默认 `60s`），在事务外通过有界工作线程池（`LINKFORGE_WEBHOOK_RELAY_CONCURRENCY`，默认 `8`，上限 32，`@PreDestroy` 优雅停机）并行发包并以 `CompletableFuture.allOf` 汇合，消除多实例重复投递与慢/超时下游造成的跨租户队头阻塞；重试退避采用移位截断与溢出保护，结果回写严格校验 `status = 'PROCESSING'` 并清空 `locked_until`。同时为 `lf_webhook_delivery` 增补 `(endpoint_id, id)` 索引加速端点维度查询。
 - **SSRF 与 DNS Rebinding TOCTOU 封堵**：
-  - 保存配置与每次出站前双重校验：仅允许 `http`/`https`，禁止 userinfo，拒绝解析出的环回、私网、链路本地（含 `169.254.169.254`）、CGNAT 与 IPv6 ULA 地址，并禁止跟随 HTTP 重定向。
-  - 出站采用 **Apache HttpClient 5 + 自定义 `DnsResolver`**：单次 DNS 解析 → 全部解析 IP 过黑名单校验 → 连接阶段仅允许连向此次校验通过的地址集合，同时保留原始 Host 头、TLS SNI 与证书域名校验，彻底关闭“校验与建连之间二次 DNS 解析”的 Rebinding 窗口。
+  - 保存配置与每次出站前双重校验：仅允许 `http`/`https`，禁止 userinfo，拒绝解析出的环回、私网、链路本地（含 `169.254.169.254`）、CGNAT、IPv6 ULA，以及 **`::ffff:0:0:0/96`（SIIT）、`64:ff9b::/96`（Well-Known NAT64）、`64:ff9b:1::/48`（Local-Use NAT64）、`2001::/32`（Teredo）、`100::/64`（Discard-Only）与 `2001:db8::/32`（Documentation）** 特殊 IPv6 保留/转换网段，并禁止跟随 HTTP 重定向。
+  - 出站采用 **Apache HttpClient 5 + 自定义 `DnsResolver`**（`PinnedHttpSender`）：单次 DNS 解析 → 全部解析 IP 过黑名单校验 → 连接阶段仅允许连向此次校验通过的地址集合，同时规范化剥离 IPv6 字面量方括号 `[...]`（确保合法公网 IPv6 字面量 URL 正确匹配），保留原始 Host 头、TLS SNI 与证书域名校验，彻底关闭“校验与建连之间二次 DNS 解析”的 Rebinding 窗口。
   - **边界说明**：端口白名单与独立出口代理隔离留待公网部署场景按需补充。

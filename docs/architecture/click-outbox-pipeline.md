@@ -31,17 +31,18 @@ flowchart LR
   1. 同步点击明细 `lf_click_log`（受 `LINKFORGE_SYNC_CLICK_ENABLED` 控制，默认开启），记录实际生效的 `link_version` 与所选 `variant`；
   2. Outbox 待投递事件 `lf_outbox`（`status = 'PENDING'`，携带稳定 UUID `event_id`、实际版本与变体）。
 - **主链路不直连 MQ**：热路径零 RabbitMQ 网络 I/O，MQ 停服时点击事件完整留存 `lf_outbox`。
-- **点击记账 Fail-Open**：`ShortLinkService.resolveForGet` 在 `recordClick` 事务外捕获 `DataAccessException`（确保事务干净回滚无半提交），递增 `linkforge.click.record.failopen` 指标后照常返回已确定的 302 跳转（MySQL 只读故障下主链路仍可用）。
+- **点击记账 Fail-Open**：`RedirectResolutionService` 在 `recordClick` 事务外捕获 `DataAccessException`（确保事务干净回滚无半提交），递增 `linkforge.click.record.failopen` 指标后照常返回已确定的 302 跳转（MySQL 只读故障下主链路仍可用）。
 - **非人点击过滤**：`HEAD` 探测、浏览器/IM 预取请求（`Sec-Purpose: prefetch` 等）以及 21 个具名预览 Bot（Slackbot、Twitterbot、Googlebot 等）照常获得 302，但全链路跳过写库、Outbox 与 Webhook，仅记 `linkforge.click.skipped{reason=...}`。
 
 ---
 
-## 3. Outbox Relay 可靠投递
+## 3. Outbox Relay 租约认领与有界多批排空
 
-- `ClickOutboxRelay` 按 `LINKFORGE_MQ_RELAY_FIXED_DELAY_MS`（默认 2s）与批量大小（默认 100）扫描 `lf_outbox` 中到期 `PENDING` 行。
-- **Confirm + Return 双重确认**：发布至 `linkforge.click.exchange` 时启用 RabbitMQ Correlated Publisher Confirm 与 Mandatory Return。**仅当 Broker 返回 ACK 且未触发 ReturnCallback（路由不可达）** 时，才以 CAS 条件更新标记为 `SENT`。
-- **指数退避与死信上限**：遇到 NACK、路由退回或确认超时（5s），按 `2^n` 秒（上限 60s）退避重试；超过 `LINKFORGE_MQ_RELAY_MAX_ATTEMPTS`（默认 30）标记为 `FAILED` 并上报 `linkforge.outbox.failed`，支持人工 SQL 重置为 `PENDING` 重放。
-- **已投递行自动清理**：`SentRowCleanup` 定期按批删除早于 `LINKFORGE_SENT_RETENTION_DAYS`（默认 7 天，`<=0` 关闭）的 `SENT` 行（`lf_outbox` 按 DB 时钟，`lf_webhook_delivery` 按 JVM 时钟），绝不删除 `PENDING` / `FAILED` 行。
+- **多实例 `FOR UPDATE SKIP LOCKED` 租约认领（Flyway V23）**：`lf_outbox` 新增 `locked_until` 列与复合索引 `idx_outbox_status_lock (status, locked_until, id)`。`ClickOutboxRelay` 在短事务（`TransactionTemplate`）中以 `FOR UPDATE SKIP LOCKED` 扫描到期 `PENDING` 行及租约已过期的 `PROCESSING` 行，使用数据库时钟 `DATE_ADD(NOW(), INTERVAL #{leaseSeconds} SECOND)`（`LINKFORGE_MQ_RELAY_LEASE_SECONDS`，默认 `60s`）原子标记为 `PROCESSING` 并立即提交释放行锁，随后在数据库事务外执行 MQ 发布。多实例并发扫描互不抢占同一批次，实例崩溃后过期租约可自动回收重投。
+- **单周期有界多批排空**：`ClickOutboxRelay` 按 `LINKFORGE_MQ_RELAY_FIXED_DELAY_MS`（默认 2s）触发，每轮按 `LINKFORGE_MQ_RELAY_BATCH_SIZE`（默认 100）连续认领并排空直至不满一批或达到 `LINKFORGE_MQ_RELAY_MAX_BATCHES_PER_TICK`（默认 `20` 批，单轮最高 2,000 条），彻底解除单周期 1 批的人工吞吐上限。
+- **Confirm + Return 双重确认与状态守卫**：发布至 `linkforge.click.exchange` 时启用 RabbitMQ Correlated Publisher Confirm 与 Mandatory Return。**仅当 Broker 返回 ACK 且未触发 ReturnCallback（路由不可达）** 时，才以 `WHERE id = ? AND status = 'PROCESSING'` 条件更新标记为 `SENT` 并清空 `locked_until = NULL`。
+- **指数退避、死信与积压观测**：遇到 NACK、路由退回或确认超时（5s），按 `2^n` 秒（上限 60s）退避重试并清回 `PENDING`；超过 `LINKFORGE_MQ_RELAY_MAX_ATTEMPTS`（默认 30）标记为 `FAILED` 并上报 `linkforge.outbox.failed`，支持人工 SQL 重置为 `PENDING` 重放。`BacklogGauges` 统计待处理条数与最老积压年龄时同时计入 `status IN ('PENDING', 'PROCESSING')`，防止租约中或崩溃待回收行造成积压指标假零抖动。
+- **已投递行自动清理**：`SentRowCleanup` 定期按批删除早于 `LINKFORGE_SENT_RETENTION_DAYS`（默认 7 天，`<=0` 关闭）的 `SENT` 行（`lf_outbox` 按 DB 时钟，`lf_webhook_delivery` 按 JVM 时钟），绝不删除 `PENDING` / `PROCESSING` / `FAILED` 行。
 
 ---
 
@@ -67,11 +68,14 @@ flowchart LR
 
 ## 6. 统计查询一致性分层与独立对账
 
-| 接口 | 数据来源 | 一致性语义 |
-|------|----------|------------|
-| `GET /api/links/{code}/stats` | `lf_click_log` | 在同一可重复读快照事务内读取窗口总量、按天序列与精确 IP 去重 UV，单次响应内部严格自洽 |
+| 接口 | 数据来源 | 一致性语义与性能设计 |
+|------|----------|----------------------|
+| `GET /api/links/{code}/stats` | `lf_click_log` | 在同一可重复读快照事务内读取窗口总量、按天序列与精确 IP 去重 UV，单次响应内部严格自洽；由 Flyway V23 覆盖索引 `idx_click_log_link_time_ip (link_id, clicked_at, ip)` 支撑免回表聚合 |
 | `GET /api/links/{code}/stats/breakdown` | `lf_click_dim_daily` | 异步预聚合表，**最终一致**（口径为点击数，非 UV；短暂落后于刚发生的明细属预期设计） |
 | `GET /api/links/{code}/stats/versions` | `lf_click_log` | 按跳转当下落盘的实际 `link_version` 与 `variant` 归因；后续修改或回滚规则不改变历史归因 |
 | `GET /api/links/{code}/stats/ab-report` | `lf_click_dim_daily` + 当前变体配置 | 卡方拟合优度诊断；若含条件路由、窗口内替换过配置（或存在孤儿桶）、历史不可证或变体 <2 条，返回 `NOT_APPLICABLE` + 理由码 |
+| `GET /api/links/{code}/clicks/export` | `lf_click_log` | 基于 `StreamingResponseBody` 按 1,000 行游标分批流式写出 CSV（上限 10 万行），前置索引溢出探测 `probeExportOverflow` 决定 `X-Export-Truncated` 响应头，保留 UTF-8 BOM 与电子表格公式中和，消除堆内存 OOM 风险 |
+
+- **`lf_click_daily` 的对账定位**：`lf_click_daily` 由异步消费者（`ClickStatsService.consume`）与 `ClickLogReconciler` 维护，服务于幂等消费核验、对账演练脚本与故障恢复验收（不再作为交互统计读表，已清理无用 `selectRange` 查询）。
 
 > 离线/CI 核对请使用独立对账脚本 `scripts/reconcile-clicks.mjs`（见 [运维与故障演练指南](../guides/operations-and-drills.md)）。

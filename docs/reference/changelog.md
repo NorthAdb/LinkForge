@@ -4,7 +4,17 @@
 
 ---
 
-## 2026-12 · 核心链路加固、版本化路由与文档重构
+## 2026-12 · 核心链路加固、多实例扩展与文档重构
+
+### 多实例扩展、吞吐收口与架构治理（Flyway V23）
+- **Outbox 与 Webhook 多实例租约及并发投递**：为 `lf_outbox` 与 `lf_webhook_delivery` 增加 `locked_until` 列与 `(status, locked_until, id)` 租约索引（Flyway V23）。`ClickOutboxRelay` 升级为 `FOR UPDATE SKIP LOCKED` 短事务认领 + 单周期有界多批排空（默认上限 20 批，解除单周期单批吞吐上限）；`WebhookDeliveryRelay` 升级为 `FOR UPDATE SKIP LOCKED` 认领 + 有界并发池（默认 8 线程、`@PreDestroy` 优雅停机）与防溢出指数退避，消除多实例重复投递与慢下游跨租户队头阻塞；`BacklogGauges` 同步计入 `PENDING` 与 `PROCESSING` 状态防假零积压抖动。
+- **流式 10 万行 CSV 导出与统计索引优化**：`GET /api/links/{code}/clicks/export` 改为 `StreamingResponseBody` 按 1,000 行游标分批流式写出（前置索引溢出探测 `X-Export-Truncated`，保留 UTF-8 BOM 与公式中和），消除大导出堆内存 OOM 风险；Flyway V23 新增 `lf_click_log (link_id, clicked_at, ip)` 覆盖索引与 `lf_webhook_delivery (endpoint_id, id)` 索引，并清理 `ClickDailyMapper` 未使用查询方法、明确 `lf_click_daily` 的异步消费对账定位。
+- **核心短链服务拆分与优雅关闭**：将原 1,614 行 `ShortLinkService` 按职责拆分为 `ShortLinkCrudService`（补充延迟清理线程池 `@PreDestroy` 优雅关闭）、`RedirectResolutionService`、`LinkRoutingVersionService` 与 `LinkBulkImportService`，原类精简为 120 行薄门面；`RedirectController` 直连 `RedirectResolutionService`。
+- **运维门禁、域名引擎效能与安全深水区加固**：
+  - `POST /api/admin/bloom/rebuild`（`BloomAdminController`）在租户 `ADMIN` JWT 基础上增加平台级 `X-Admin-Token` 常量时间校验（`LINKFORGE_ADMIN_OPS_TOKEN`，未配置 fail-closed 返回 403）。
+  - 修复 `PhishingPolicy.reload()` 配置文件删行后不生效问题（改为基于不可变基础属性与当前文件重建），将 `TargetPolicy.matchesAny()` 从 `O(N)` 扫描优化为 `O(labels)` 后缀查表，并移除未使用死配置 `reject-userinfo`。
+  - Webhook SSRF 补充拦截 SIIT (`::ffff:0:0:0/96`)、NAT64 (`64:ff9b::/96`、`64:ff9b:1::/48`)、Teredo (`2001::/32`)、Discard (`100::/64`) 与 Documentation (`2001:db8::/32`) 6 类 IPv6 保留/转换网段；修复 `PinnedHttpSender` 对 IPv6 字面量方括号 `[...]` 的匹配处理。
+  - 关闭登录验密至建会话并发 TOCTOU 窗口：`SessionService.startSession()` 在获取用户行锁后复核活跃状态、`token_version` 与 `password_hash`，并发登出/改密/禁用时立即返回 401 且不写入任何 Refresh Token。
 
 ### 性能、正确性与安全修复（Flyway V22）
 - **跳转热路径缓存修复与不可变快照缓存**：调整 `ShortLinkService` 判定顺序，将 Bloom 过滤器与空值缓存前置至 MySQL 主库查询之前；为不可变的 `(linkId, linkVersion)` 路由快照增加有界 Caffeine L1 缓存（前置在 `SingleFlight` 之前），消除热跳转对 `lf_link_version` 的重复查库，同时清理无效的后置缓存提示往返。

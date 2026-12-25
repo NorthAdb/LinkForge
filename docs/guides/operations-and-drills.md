@@ -37,7 +37,7 @@ bash scripts/fault-drill.sh
 
 ## 数据库迁移（Flyway）
 
-Schema 全部版本化管理于 `src/main/resources/db/migration/`（V1–V22），应用启动时自动执行迁移（`baseline-on-migrate=true`）。`db/schema.sql` 仅作历史参考，不再自动执行。
+Schema 全部版本化管理于 `src/main/resources/db/migration/`（V1–V23），应用启动时自动执行迁移（`baseline-on-migrate=true`）。`db/schema.sql` 仅作历史参考，不再自动执行。
 
 ### 迁移路径
 
@@ -47,7 +47,7 @@ Schema 全部版本化管理于 `src/main/resources/db/migration/`（V1–V22）
   - 升级到包含 **V21（单条建链幂等表）** 的版本前，建议先暂停旧实例的建链写入再启动新版本；切换窗口内保留旧 Redis 数据与密码指纹配置，MySQL 未命中时会自动回退读取 Redis 中未过期的旧幂等结果。
   - **V16** 修复了变体分桶排序规则（大小写敏感）；存量异常合并窗口的离线修复脚本位于 `ops/sql/rebuild-variant-buckets.sql`。
 
-### 关键迁移清单（V1–V22）
+### 关键迁移清单（V1–V23）
 
 | 版本 | 变更内容 |
 |------|----------|
@@ -57,6 +57,7 @@ Schema 全部版本化管理于 `src/main/resources/db/migration/`（V1–V22）
 | **V16–V20** | 变体维度桶排序规则修复、短链当前版本号与 `lf_link_version` 不可变快照表、点击与 Outbox 实际生效版本归因列、积压监控查询索引 |
 | **V21** | 单条建链事务幂等结果表（`lf_create_idempotency`），与建链和初始版本同事务提交 |
 | **V22** | 查询复合索引优化：`lf_short_link (tenant_id, created_by, deleted, id)` 加速租户内列表分页；`lf_click_log (event_id, clicked_at, id)` 支撑有界窗口的索引化对账查询 |
+| **V23** | 多实例租约与统计覆盖索引（`V23__p2_lease_and_indexes.sql`）：为 `lf_outbox` 与 `lf_webhook_delivery` 新增 `locked_until` 列及 `(status, locked_until, id)` 租约索引；新增 `lf_webhook_delivery (endpoint_id, id)` 与 `lf_click_log (link_id, clicked_at, ip)` 覆盖索引 |
 
 ---
 

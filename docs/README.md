@@ -17,7 +17,7 @@
 | 文档 | 内容概览 |
 |------|----------|
 | [本地运行与排错指南](guides/local-setup.md) | macOS / Linux / Git Bash / Windows PowerShell / Docker 完整启动、端到端冒烟与常见坑排查 |
-| [运维、迁移与故障演练](guides/operations-and-drills.md) | `smoke.sh` / `fault-drill.sh` / `outbox-drill.sh` / 独立对账演练、Flyway V1–V22 迁移、RabbitMQ 4.4.1 升级冷恢复、`prod` 收紧与 CI 作业说明 |
+| [运维、迁移与故障演练](guides/operations-and-drills.md) | `smoke.sh` / `fault-drill.sh` / `outbox-drill.sh` / 独立对账演练、Flyway V1–V23 迁移、RabbitMQ 4.4.1 升级冷恢复、`prod` 收紧与 CI 作业说明 |
 | [可观测性与 SLO 监控](guides/observability.md) | 令牌守卫 Prometheus、Grafana 自动 Provision 看板截图、最老积压告警规则与 `X-Correlation-Id` 日志关联 |
 
 ## 📖 技术参考 (`docs/reference/`)

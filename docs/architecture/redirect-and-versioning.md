@@ -28,14 +28,14 @@ flowchart TD
 1. **滑动窗口限流**：通过 `ClientIps.resolve()` 提取客户端 IP，执行 Redis ZSET + Lua 滑动窗口限流；超限返回 `429` 与 `Retry-After`，Redis 异常显式 fail-open。
 2. **Bloom 过滤器防穿透（前置至 DB 之前）**：进程内 `CodeBloomFilter.mightContain(code)` 判定为 `false` 时立即返回 `404`（递增 `linkforge.bloom.rejected`），不触碰 Redis 与 MySQL。
    - **跨实例同步**：新建短码（含批量 CSV 导入）后经 Redis pub/sub（`linkforge:bloom:put`）广播至各实例并清理对应空值缓存。
-   - **双缓冲原子重建**：定时（24h）与手动重建在后台完整灌注本地 `fresh` 过滤器，同时通过无锁暂存集（`rebuildStaging`）捕获重建窗口内并发新增的短码，在原子替换 `volatile` 引用前后回放，且读侧未命中时复查暂存集，彻底消除重建期假阴性 404；重建失败时保留线上旧过滤器。
+   - **双缓冲原子重建与运维门禁**：定时（24h）与手动重建在后台完整灌注本地 `fresh` 过滤器，同时通过无锁暂存集（`rebuildStaging`）捕获重建窗口内并发新增的短码，在原子替换 `volatile` 引用前后回放，且读侧未命中时复查暂存集，彻底消除重建期假阴性 404；重建失败时保留线上旧过滤器。手动触发端点 `POST /api/admin/bloom/rebuild`（`BloomAdminController`）除租户 `ADMIN` JWT 外，须携带匹配 `LINKFORGE_ADMIN_OPS_TOKEN` 的 `X-Admin-Token` 请求头（常量时间比对，未配置 fail-closed 返回 `403`）。
    - **已知边界**：经典 Bloom 过滤器位不可删除，逻辑删除的短码仍可能占一位并透传到权威行读返回 `404`。
 3. **L1 提示与 Redis 空值缓存（前置至 DB 之前）**：
    - 热短码命中本进程 Caffeine `UrlLocalCache` L1 时，跳过 Redis 空值探针与后置 L2 同步，避免冗余 Redis RTT；
    - L1 未命中时查询 Redis 空值缓存（`linkforge:absent:{code}`），命中直接返回 `404`（递增 `linkforge.cache.absent.hit`），避免反复不存在短码击穿数据库。
 4. **MySQL 主库权威行读与门禁**：通过 `ShortLinkRowLoader` 按唯一索引 `uk_code` 读取实时 `status`、`expire_at`、`access_password_hash`、`link_version` 与 `original_url`。
    - 保证停用、过期、密码修改与版本发布对后续新请求立即生效，杜绝旧缓存放行已停用或违规短链；若发现本地 L1 残留已删记录则自动自愈剔除。
-   - 依序执行：`域名 BLOCK (403)` → `密码短链 HMAC Cookie 校验（畸形 Base64 安全返回 false 不报 500）` → `域名 WARN (200)`。
+   - 依序执行：`域名 BLOCK (403)` → `密码短链 HMAC Cookie 校验（畸形 Base64 安全返回 false 不报 500）` → `域名 WARN (200)`。域名门禁由 `TargetPolicy` 基于规范化 host 的 `O(labels)` 后缀 `Set` 查表判定，`PhishingPolicy.reload()` 每次基于不可变基础属性与当前名单文件重建（配置文件删行即时生效，详见 [安全与认证设计](security-and-auth.md#本地域名名单门禁)）。
 5. **不可变版本快照缓存 + SingleFlight + 路由抽签**：
    - `lf_link_version` 中的 `(linkId, linkVersion)` 快照为**只追加、不可变**记录（任何编辑、启停或回滚均递增 `link_version`）。
    - `RoutingSnapshotCache`（有界 Caffeine L1，默认上限复用 `linkforge.l1.maximum-size` = `10,000`，`expireAfterAccess = 10m`，指标 `linkforge.snapshot.l1{result=hit|miss}`）直接缓存不可变快照，**无需跨实例失效广播**，热跳转对 `lf_link_version` 做到**零数据库查询**。
@@ -71,3 +71,14 @@ flowchart TD
 - **租户隔离检索与索引（Flyway V22）**：`pageOwn()` 与 `getOwnedLink()` 始终强制带入 `tenant_id` 条件（非 `TENANT` Scope Key 附加 `created_by`），由复合索引 `idx_link_tenant_creator_del_id (tenant_id, created_by, deleted, id)` 支撑；支持规范化标签（`tags`，≤10 个小写标签整词筛选）与关键词子串组合检索。
 - **同步批量 CSV 导入（`POST /api/links/import`）**：自研零依赖 RFC4180 解析器，面向 ≤100 行同步 multipart 上传。结构性错误（>256 KiB、缺 `original_url` 列、超 100 行、未闭合引号）在任何写库前整单返回 `400`；数据行逐行复用单链创建事务实现**部分成功**，失败明细精确返回**文件行号**（表头=1）与脱敏原因；使用独立导入限流（不占创建配额）及 Redis 租约幂等。
 - **QR 物料与 UTM 写时合并**：ZXing `3.5.3` 按需渲染 PNG（码面恒指向 `{public-base-url}/r/{code}`，不泄露任何凭据），支持短时 HMAC 签名分享链接（`ROLE_QR_SHARE`，无匿名公开 PNG 路由）；标准 `utm_*` 参数在建链/改链时合并写入 `original_url`（不覆盖已有同名参数），跳转热路径零改动。
+
+---
+
+## 5. 短链核心服务拆分与生命周期
+
+为保持热路径、写路径与批量任务边界清晰，短链领域已拆分为四个职责单一的核心服务，并由薄门面 `ShortLinkService`（约 120 行）对外兼容委托：
+
+- **`RedirectResolutionService`**：承接 `GET/HEAD /r/{code}` 与 `/r/{code}/unlock` 跳转热路径（`RedirectController` 直接注入调用），包含 Bloom/L1/空值缓存防线、权威行读、`RoutingSnapshotCache` + `SingleFlight`、门禁/密码锁校验、动态抽签与 fail-open 点击记账。
+- **`ShortLinkCrudService`**：承接单条短链创建（协调 `LinkCreateIdempotency`）、租户分页检索、详情、局部更新、启停、逻辑删除、CSV 导出与缓存失效，并通过 `@PreDestroy` 优雅关闭延迟双删清理线程池。
+- **`LinkRoutingVersionService`**：承接只读规则草稿预览（`/preview`）、历史版本列表与详情、以及基于 `expectedVersion` 的非破坏性回滚（`/rollback`）。
+- **`LinkBulkImportService`**：承接同步 RFC4180 CSV 批量导入（`ImportIdempotencyLease`、行级校验与部分成功行号回溯）。

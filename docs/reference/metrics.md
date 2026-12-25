@@ -32,11 +32,11 @@ LinkForge 通过 Micrometer 暴露运行时指标，支持 `/actuator/metrics/**
 | **API Key** | `linkforge.apikey.auth{result=ok\|invalid\|revoked\|ambiguous}` | API Key 鉴权结果 |
 | | `linkforge.apikey.quota.rejected{window}` | API Key 分钟滑窗或自然日配额拒绝计数 |
 | **Outbox 与 Webhook** | `linkforge.outbox.sent` / `.failed` | Outbox 事件成功投递 / 达到最大重试失败计数 |
-| | `linkforge.outbox.pending` *(Gauge)* | 当前待投递 Outbox 行数（每 15s 后台采样） |
-| | `linkforge.webhook.pending` / `.failed` *(Gauge)* | 待投递 / 失败的 Webhook 行数 |
+| | `linkforge.outbox.pending` *(Gauge)* | 当前待投递与租约中 Outbox 行数（`PENDING + PROCESSING`，每 15s 后台采样） |
+| | `linkforge.webhook.pending` / `.failed` *(Gauge)* | 待投递与租约中（`PENDING + PROCESSING`）/ 失败的 Webhook 行数 |
 | | `linkforge.webhook.delivery{result}` / `.enqueued` / `.blocked` / `.enqueue.failed{reason}` / `.relay.skipped{reason}` | Webhook 入队、SSRF 拦截、投递与跳过状态 |
 | | `linkforge.webhook.aggregate.flush{result=ok\|partial\|error}` | Webhook 聚合摘要冲刷结果 |
-| | `linkforge_outbox_oldest_pending_seconds` / `linkforge_webhook_oldest_pending_seconds` *(Prometheus Gauge)* | 最老待处理 Outbox / Webhook 的积压秒数 |
+| | `linkforge_outbox_oldest_pending_seconds` / `linkforge_webhook_oldest_pending_seconds` *(Prometheus Gauge)* | 最老待处理（含 `PROCESSING` 租约中）Outbox / Webhook 的积压秒数 |
 | | `linkforge_backlog_sampled_timestamp_seconds` *(Prometheus Gauge)* | 最近一次成功采样积压指标的 Unix 时间戳（用于告警防假死） |
 | **HTTP 与运行时** | `http.server.requests` | Spring Boot 内置 HTTP 延迟（开启 percentile 直方图与 SLO 桶） |
 | | `hikaricp.*` / `jvm.*` | 数据库连接池与 JVM 内存/线程/GC 指标 |
