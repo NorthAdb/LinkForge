@@ -87,11 +87,11 @@ Schema 全部版本化管理于 `src/main/resources/db/migration/`（V1–V23）
 
 ## CI 质量门禁（`.github/workflows/ci.yml`）
 
-每次推送 `main` / `feat/**` / `fix/**` 或发起 Pull Request 时，GitHub Actions 自动执行 5 个并行/串行验证作业：
+每次推送 `main` / `feat/**` / `fix/**` 或发起 Pull Request 时，GitHub Actions 自动执行 **5 个常规质量门禁作业**，另配 **1 个按需触发的同机性能对照作业**（共 6 个 Job）：
 
-1. **`build`**：`mvn -B verify`（全量单元测试 + Testcontainers MySQL/Redis/RabbitMQ 集成测试）+ `node scripts/ui-contract-test.mjs` + 纯 `prod` 发行包冒烟。
+1. **`build`**：`mvn -B verify`（600+ 单元与 Testcontainers MySQL/Redis/RabbitMQ 集成测试）+ `node scripts/ui-contract-test.mjs` + 纯 `prod` 发行包冒烟。
 2. **`route-console`**：Ubuntu + Playwright/Chromium 真实浏览器回归（规则预览、发布、冲突、回滚、归因）。
 3. **`click-reconciliation`**：隔离环境下的点击恢复与独立事件对账。
 4. **`dual-relay`**：双 Relay 实例并发恢复与积压告警验证。
 5. **`rabbit-migration`**：RabbitMQ 跨版本过渡升级与冷恢复验证。
-6. **`linux-redirect-comparison`**（提交信息含 `[perf]` 时触发）：同机交替压测对比与慢库回源放大验证。
+6. **`linux-redirect-comparison`**（手动 `workflow_dispatch` 或提交信息含 `[perf]` 时触发，常规 push 自动跳过）：同机交替压测对比与慢库回源放大验证。

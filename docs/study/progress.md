@@ -1,8 +1,9 @@
 # LinkForge 开发进度与验收记录
 
-> **当前交付**：2027 春招 T01–T15 已验收并合入主线。交付提交 `37af7e4` 通过全量 532 例 Maven、Node 契约、纯 prod、Chromium、独立对账、双 Relay 和 RabbitMQ 迁移。该轮使用 RabbitMQ 4.4.1 和 Flyway V1–V20。[任务与各批 CI](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证) · [主线交付 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577)
+> **归档说明**：本页为历史阶段开发与手验归档（记录至 `T01–T15` / Flyway V20）。当前最新正式版为 **`v3.1.0`**（Flyway V1–V23，600+ 单元与集成测试），最新架构、压测与变更记录请以 [CHANGELOG](../reference/changelog.md) 与 [性能压测报告](../benchmarks/redirect-benchmark.md#linux-同机跳转对照) 为准。
+> **阶段交付**：2027 春招 T01–T15 验收合入主线提交 `37af7e4`（532 例 Maven、Node 契约、纯 prod、Chromium、独立对账、双 Relay 和 RabbitMQ 迁移，Flyway V1–V20）。[任务与各批 CI](source-learning/2027-spring-review/development-plan.md#交付状态与合并验证) · [主线交付 CI](https://github.com/NorthAdb/LinkForge/actions/runs/46917056577)
 > **历史记录**：GLM 按《LinkForge 实施与验收方案》执行过早期阶段。下文 P0–FE、后续审计与 2026-11-08 冻结章保留对应版本和测试证据。其中 508/508、Flyway V1–V15 属于 v3.0.0 标签时点。章节正文保留当时的待办和验收口径。
-> **性能记录**：T01/T13 已完成 Linux 同机跳转对照。文中的 888 QPS、13→276 QPS、P50 678→31ms 和 A7 的 20.1 QPS 来自更早的 Windows 试验。[带提交和负载的对照](bench.md#2027-春招--同机跳转对照)
+> **性能记录**：T01/T13 及 v3.1.0 已完成 Linux 同机跳转对照。文中的 888 QPS、13→276 QPS、P50 678→31ms 和 A7 的 20.1 QPS 来自更早的 Windows 试验。[带提交和负载的对照](../benchmarks/redirect-benchmark.md#linux-同机跳转对照)
 
 ## 状态总览
 

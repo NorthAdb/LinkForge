@@ -8,8 +8,8 @@
 |------|----------|
 | [`source-learning/`](source-learning/00-README.md) | 围绕 LinkForge 源码编写的 15 模块体系精读课程、专题演练、架构图与阶段验收记录（含 `2027-spring-review/`） |
 | [`learning/`](learning/README.md) | Java / Spring / MySQL / Redis / RabbitMQ / 分布式等基础与面试知识学习库 |
-| [`interview/resume.md`](interview/resume.md) | 简历项目描述素材与高频追问要点 |
-| [`interview/demo-talk.md`](interview/demo-talk.md) | 3 分钟投放主线短讲与完整功能现场演示讲稿 |
+| [`interview/resume.md`](interview/resume.md) | A4 一页简历即插即用版、按岗位微调建议、口述红线与 12 道高频追问速答 |
+| [`interview/demo-talk.md`](interview/demo-talk.md) | 无屏技术面实战手册：30s 开场钩子、90s 架构口述、5 大三层连环深挖与卡壳救场话术 |
 | [`progress.md`](progress.md) | 历史阶段开发日志与历次审计/手验归档（供追溯，产品现状请以 [产品文档](../README.md) 与代码为准） |
 
 ## 校验脚本

@@ -60,33 +60,33 @@
 
 慢库实验另测两个 Java 实例，从同一客户端并发发 32 个 HEAD，每个实例 16 个，SingleFlight 等待阈值为 500 ms。短时持有该版 SingleFlight 访问表的写锁，以阻塞对应读路径。旧版锁 `lf_short_link`，当前版锁 `lf_link_version`。这是两个实现的故障阶段对照，锁住的表不同。两版均 32/32 正确跳转，每实例 1 次 leader 读取、15 次超时独立回源，每实例 SQL 阻塞峰值 10。Hikari 等待队列采样峰值旧版为 7 / 8，当前为 8 / 7，P99 分别为 3412.60 / 3439.23 ms。锁由夹具控制，结果用于观察回源放大。
 
-同机复跑时用同一脚本依次喂入两个已打包发行包，交替顺序并重复三次。
+同机复跑时用同一脚本依次喂入两个已打包发行包，交替顺序并重复三次（旧基线 `03939fa` 需固定 `RABBIT_IMAGE=3.13.7` 以匹配当时客户端兼容范围；也可直接在 GitHub Actions 手动运行 `workflow_dispatch` 触发 `linux-redirect-comparison` 作业）：
 
 ```bash
 export REQUESTS=500 WARMUP=100 CONCURRENCY=10 MEASURE_POOL=1
 export RABBIT_IMAGE=rabbitmq:3.13.7-management-alpine@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281
-# 从 03939fa 和 bf25a2b 分别打包，将路径替换为对应的 jar。
+# 从 03939fa 与当前版本分别打包，将路径替换为对应的 jar。
 run_old() {
   bash scripts/redirect-baseline.sh /abs/old.jar 03939fa dev
 }
-run_t13() {
-  bash scripts/redirect-baseline.sh /abs/t13.jar bf25a2b dev
+run_current() {
+  bash scripts/redirect-baseline.sh /abs/current.jar current dev
 }
-run_old
-run_t13
-run_t13
-run_old
-run_old
-run_t13
+run_old && run_current && run_current && run_old && run_old && run_current
 SLOW_DB_TABLE=lf_short_link bash scripts/redirect-baseline.sh /abs/old.jar 03939fa slow
-SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/t13.jar bf25a2b slow
+SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/current.jar current slow
 ```
 
-## Windows 历史压测
+---
 
-下文来自 2026-10-24 的 `df904f8`，Windows 10 + Docker Desktop/WSL2，采用当时的固定窗口限流。历史样本和复跑方式保留供对照。
+## Windows 历史写路径分解（2026-10-24，仅供参考）
 
-## 环境
+> 下文为早期版本（`df904f8`，Windows 10 + Docker Desktop/WSL2 命名卷，固定窗口限流）的写路径占比拆解实验，**仅用于说明“同步写 MySQL vs 仅异步路径”的数量级差异，不代表当前 Linux 容器性能**。
+
+<details>
+<summary>展开查看历史 Windows 压测环境、结果与原始输出</summary>
+
+### 环境
 
 | 项 | 值 |
 |----|----|
@@ -102,7 +102,7 @@ SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/t13.jar bf2
 
 命令（完整）：`bash scripts/bench.sh`（脚本自带：起应用（调高限流）→ 登录 → 建热点码预热 → 基线/场景/正式/创建五段 wrk → Redis 命中率 → 停应用）。
 
-## 结果总表
+### 结果总表
 
 | 场景 | 命令参数 | QPS | P50 | P99 | 错误 |
 |------|----------|-----|-----|-----|------|
@@ -115,7 +115,7 @@ SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/t13.jar bf2
 
 **Redis 全局 keyspace 观测（正式跳转段，30s）**：hits 增加 497，misses 增加 0。这组全局计数包含各类 Redis 键。按请求统计的数据库查询数见上方 Linux 样本。
 
-## 解读（写路径分解）
+### 解读（写路径分解）
 
 1. **基线排除了网络/框架**：health 路径 888.8 QPS、P50 9.9ms，说明 wrk→容器 NAT→应用→Redis 的链路与 Spring MVC 本身远快于业务路径。
 2. **同步明细写是跳转吞吐的支配项**：default 13.3 QPS vs no-sync 276.1 QPS（**约 21 倍**）。关掉 `lf_click_log` 同步插入后单请求 P50 从 678ms 降到 31ms，即本机每次 MySQL 提交约 **600ms**。
@@ -124,7 +124,7 @@ SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/t13.jar bf2
 5. **600ms/提交是本机存储路径特性，不是设计缺陷的证据**：同一仓库在 GitHub Actions ubuntu runner（Linux 原生 Docker）上，15 个含大量写库的集成测试 5.6 秒跑完（见 CI 日志），单次提交在 Linux 卷上为毫秒级。本机瓶颈为 Docker Desktop for Windows 的卷存储路径。
 6. 高并发（c50）下 default 场景出现 364 次 >2s 超时：写入排队放大尾延迟，与第 2 条结论一致；无 socket/读写错误。
 
-## 原始输出摘要
+### 原始输出摘要
 
 ```text
 == bench 0: GET /api/health baseline (t2 c10 10s) ==
@@ -142,7 +142,9 @@ SLOW_DB_TABLE=lf_link_version bash scripts/redirect-baseline.sh /abs/t13.jar bf2
      50% 1.25s / 99% 1.90s / 272 requests / Requests/sec: 13.53 / Non-2xx: 0 / timeout 31
 ```
 
-## 已知边界与改进方向
+### 已知边界与改进方向
 
 - 本机（Windows 卷）写入吞吐受存储路径限制；Linux 环境部署预期数量级更好（CI 上集成测试的写库吞吐与上方同机对照可佐证）。
 - 若需进一步提升跳转吞吐且保持明细能力：批量/异步化 `lf_click_log` 写入（攒批提交）、或切纯异步 + Outbox（见 [点击统计与 Outbox 架构](../architecture/click-outbox-pipeline.md)）。
+
+</details>

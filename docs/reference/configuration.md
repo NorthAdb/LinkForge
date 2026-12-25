@@ -70,15 +70,17 @@
 | `LINKFORGE_SYNC_CLICK_ENABLED` | `true` | 是否在跳转事务内同步写 `lf_click_log`（关闭后由消费端回填明细） |
 | `LINKFORGE_ASYNC_CLICK_ENABLED` | `true` | 是否启用 Outbox + RabbitMQ 异步点击管道 |
 | `LINKFORGE_MQ_RELAY_ENABLED` | `true` | Outbox Relay 定时投递开关 |
+| `LINKFORGE_MQ_LISTENER_AUTO_STARTUP` / `_DEFAULT_REQUEUE_REJECTED` | `true` / `false` | RabbitMQ 消费者自启开关及消费异常是否重入队（默认 `false` 直落死信队列） |
 | `LINKFORGE_MQ_RELAY_BATCH_SIZE` / `_FIXED_DELAY_MS` / `_INITIAL_DELAY_MS` / `_MAX_ATTEMPTS` | `100` / `2000` / `3000` / `30` | Relay 单批条数、轮询间隔、初始延迟与最大重试次数 |
 | `LINKFORGE_MQ_RELAY_MAX_BATCHES_PER_TICK` / `_LEASE_SECONDS` | `20` / `60` | Relay 单轮有界多批排空最大批数与 `FOR UPDATE SKIP LOCKED` 租约时长（秒） |
 | `LINKFORGE_MQ_RECONCILE_FIXED_DELAY_MS` | `30000` | `ClickLogReconciler` 对账安全网轮询间隔（仅 `sync` 开启时生效） |
 | `LINKFORGE_MQ_RECONCILE_LOOKBACK_HOURS` | `168` | `ClickLogReconciler` 有界回看窗口小时数（默认 7 天，`<=0` 自动回退 168，配合 V22 索引防全表扫描） |
 | `LINKFORGE_CLICK_FILTER_ENABLED` / `_PREFETCH_ENABLED` / `_BOT_UA_TOKENS` | `true` / `true` / 21 个具名 Bot | 非人点击（预取与预览 Bot）跳过计数配置；`_BOT_UA_TOKENS` 逗号分隔整表覆盖 |
 | `LINKFORGE_PHISHING_ENABLED` / `_BLOCK_DOMAINS` / `_WARN_DOMAINS` / `_BLOCKLIST_FILE` / `_RELOAD_INTERVAL` | `true` / 空 / 空 / 空 / `30000` | 本地域名名单门禁开关、名单配置、外部名单文件路径与热加载间隔（ms） |
-| `LINKFORGE_MALICIOUS_FEED_ENABLED` / `_URL` / `_INTERVAL_MS` | `false` / URLhaus hostfile / `21600000` | 可选恶意域名源定时同步（默认关闭，周期 6h） |
+| `LINKFORGE_MALICIOUS_FEED_ENABLED` / `_URL` / `_INTERVAL_MS` / `_INITIAL_DELAY_MS` | `false` / URLhaus hostfile / `21600000` / `60000` | 可选恶意域名源定时同步（默认关闭，周期 6h） |
 | `LINKFORGE_CLICKS_EXPORT_MAX_ROWS` | `100000` | 原始点击 CSV 单次导出最大行数 |
 | `LINKFORGE_IDEMPOTENCY_TTL_SECONDS` | `86400` | 单条建链与 CSV 导入幂等结果保留秒数（默认 24h） |
+| `LINKFORGE_IDEMPOTENCY_PEPPER` | `linkforge-dev-idempotency-pepper` | 建链幂等指纹内密码 HMAC 的 Pepper（**生产必须覆盖**；轮换会使窗口内旧幂等指纹触发 409） |
 
 ---
 
@@ -88,10 +90,11 @@
 |----------|--------|------|
 | `LINKFORGE_LINK_ACCESS_TTL_SECONDS` | `3600` | 密码短链解锁 Cookie 有效期（秒） |
 | `LINKFORGE_LINK_ACCESS_UNLOCK_IP_MAX` / `_CODE_MAX` / `_WINDOW_SECONDS` | `5` / `50` / `300` | 密码解锁两级前置限流（同 IP 同码 / 同码总量 / 窗口秒） |
-| `LINKFORGE_APIKEY_QUOTA_PER_MINUTE` / `_PER_DAY` / `_MAX_ACTIVE` | `120` / `10000` / `10` | API Key 默认分钟滑窗、自然日配额（按 `LINKFORGE_TIMEZONE` 零点重置）与单用户最大活跃数 |
+| `LINKFORGE_APIKEY_QUOTA_PER_MINUTE` / `_PER_DAY` / `_MAX_ACTIVE` | `120` / `10000` / `10` | API Key 默认分钟滑窗、自然日配额（按 `LINKFORGE_TIMEZONE` 零点重置）与单用户最大活跃数（自定义上限由 `_MAX_QUOTA_PER_MINUTE=1000` / `_MAX_QUOTA_PER_DAY=100000` 约束） |
 | `LINKFORGE_WEBHOOK_ENABLED` / `_SECRET_KEY` | `true` / 空 | Webhook 开关与 AES-256-GCM 静态加密主密钥（32 字节 Base64） |
-| `LINKFORGE_WEBHOOK_RELAY_FIXED_DELAY_MS` / `_MAX_ATTEMPTS` / `_ALLOW_PRIVATE_TARGETS` | `2000` / `8` / `false` | Webhook 投递间隔、最大重试次数与私网目标测试开关（生产必须 `false`） |
+| `LINKFORGE_WEBHOOK_RELAY_ENABLED` / `_FIXED_DELAY_MS` / `_BATCH_SIZE` / `_MAX_ATTEMPTS` / `_ALLOW_PRIVATE_TARGETS` | `true` / `2000` / `50` / `8` / `false` | Webhook Relay 开关、投递间隔、单批数、最大重试次数与私网目标测试开关（生产必须 `false`） |
 | `LINKFORGE_WEBHOOK_RELAY_CONCURRENCY` / `_LEASE_SECONDS` | `8` / `60` | Webhook Relay 有界并发投递线程数（1..32）与 `FOR UPDATE SKIP LOCKED` 租约时长（秒） |
+| `LINKFORGE_WEBHOOK_BACKOFF_BASE_SECONDS` / `_BACKOFF_MAX_SECONDS` / `_CONNECT_TIMEOUT_MS` / `_REQUEST_TIMEOUT_MS` | `10` / `3600` / `2000` / `5000` | Webhook 指数退避基数/上限（秒）与出站连接/请求超时（ms） |
 | `LINKFORGE_WEBHOOK_AGGREGATE_MAX_PARTS` / `_SWEEP_FIXED_DELAY_MS` / `_SWEEP_INITIAL_DELAY_MS` | `10` / `5000` / `3000` | 聚合摘要单窗最大续篇数与封窗扫表节奏 |
 | `LINKFORGE_PUBLIC_BASE_URL` | `http://localhost:8080` | QR 二维码码面与短时分享链的对外访问 Origin |
 | `LINKFORGE_QR_SHARE_SECRET` | 空 | QR 短时分享签名密钥（留空时由 `JWT_SECRET` 域分离派生） |
@@ -104,5 +107,5 @@
 
 ## 7. 基础连接与运行 Profile
 
-- **连接变量**：`SPRING_DATASOURCE_URL`、`SPRING_DATASOURCE_USERNAME`、`SPRING_DATA_REDIS_HOST` / `PORT` / `PASSWORD`、`SPRING_RABBITMQ_HOST` / `PORT` / `USERNAME`、`GRAFANA_ADMIN_PASSWORD`。
+- **服务与连接变量**：`SERVER_PORT`（默认 `8080`）、`SPRING_DATASOURCE_URL`、`SPRING_DATASOURCE_USERNAME`、`SPRING_DATA_REDIS_HOST` / `PORT` / `PASSWORD`、`SPRING_RABBITMQ_HOST` / `PORT` / `USERNAME`、`GRAFANA_ADMIN_PASSWORD`。
 - **生产收紧**：设置 `SPRING_PROFILES_ACTIVE=prod` 自动关闭 Swagger UI 与内置单文件控制台，并将 `/actuator/health` 详情收紧为 `when_authorized`（详见 [运维与故障演练指南](../guides/operations-and-drills.md#生产配置收紧prod-profile)）。

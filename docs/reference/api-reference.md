@@ -102,8 +102,10 @@
 | 方法 | 路径 | 鉴权 | 说明 |
 |------|------|------|------|
 | `POST` / `GET` / `DELETE` | `/api/keys`、`/api/keys/{id}` | **仅 JWT** | 创建/查询/吊销 API Key；`TENANT` Scope 仅租户 `ADMIN` 可签发；明文仅创建时展示一次 |
-| `POST` / `GET` / `PUT` / `DELETE` | `/api/webhooks`、`/api/webhooks/{id}` | **仅 JWT** | 管理租户点击 Webhook（支持 `PER_CLICK` 与 `AGGREGATE` 模式及密钥轮换） |
+| `PUT` / `GET` / `DELETE` | `/api/webhooks/endpoint` | **仅 JWT** | 配置/查询/删除当前租户唯一点击 Webhook 端点（支持 `PER_CLICK` 与 `AGGREGATE` 模式；查询返回 `whsec_****` 掩码，不回显明文与密文） |
+| `POST` | `/api/webhooks/endpoint/rotate-secret` | **仅 JWT** | 轮换当前租户 Webhook 端点签名密钥（AES-256-GCM 加密落库，新明文仅响应一次） |
 | `POST` | `/api/admin/bloom/rebuild` | JWT (`ADMIN`) + `X-Admin-Token` | 手动触发本实例 Bloom 过滤器旁路无阻塞重建（须匹配 `LINKFORGE_ADMIN_OPS_TOKEN`，未配置 fail-closed 返回 403） |
+| `GET` | `/api/health` | 公开 | 轻量应用存活响应（无下游依赖探测，用于基础连通性检查） |
 | `GET` | `/actuator/health` | 公开（`prod` 鉴权） | 应用及 MySQL / Redis / RabbitMQ 健康探针 |
 | `GET` | `/actuator/metrics/**` | JWT | Micrometer 运行时指标查询 |
 | `GET` | `/actuator/prometheus` | Scrape Token | Prometheus 抓取端点（`Authorization: Bearer <LINKFORGE_METRICS_SCRAPE_TOKEN>`，未配则 fail-closed 401） |
