@@ -52,7 +52,7 @@
 ### 上场前检查清单
 
 - [ ] 根目录已从 `.env.example` 准备 `.env` 且 `docker compose ps` 中 `mysql`、`redis`、`rabbitmq` 均为 `healthy`
-- [ ] 已执行 `mvn -q -DskipTests package`，且在独立终端窗口导入 `.env` 后启动 `java -jar target/linkforge-3.0.0.jar`（监听 `8080`）
+- [ ] 已执行 `mvn -q -DskipTests package`，且在独立终端窗口导入 `.env` 后启动 `java -jar target/linkforge-3.1.0.jar`（监听 `8080`）
 - [ ] 确认终端类型：PowerShell 使用下方 PowerShell 段（`curl.exe` + `Get-Content` 导环境变量），Git Bash / macOS / Linux 使用 bash 段
 - [ ] `fault-drill.sh` 如需现场实跑，提前演练一次并确认有 `powershell` 与 `MYSQL_ROOT_PASSWORD`；时间紧则直接口播三段隔离结论
 

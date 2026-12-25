@@ -9,7 +9,7 @@ LinkForge 通过 Micrometer 暴露运行时指标，支持 `/actuator/metrics/**
 | | `linkforge.click.skipped{reason=prefetch\|preview_bot}` | 被非人流量过滤器跳过的点击计数（仍正常 302） |
 | | `linkforge.click.record.failopen` | 点击落库异常但主链路 302 正常放行的 fail-open 计数 |
 | **限流** | `linkforge.ratelimit.rejected{entry=register\|create\|redirect}` | 各入口被滑动窗口限流拒绝的请求数 |
-| | `linkforge.ratelimit.failopen{reason=error\|null}` | Redis 异常导致限流降级放行的计数 |
+| | `linkforge.ratelimit.failopen{reason=error\|null}` | Redis 异常导致限流降级放行的计数（同时覆盖滑动窗口 `sliding_window.lua` 与 API Key 自然日固定窗口 `fixed_window.lua` 限流器） |
 | **Bloom 过滤器** | `linkforge.bloom.rejected` | Bloom 判定不存在直接短路 404 的请求数 |
 | | `linkforge.bloom.loaded` / `.loadfailed` | 启动初始化播种成功 / 失败计数 |
 | | `linkforge.bloom.publish{result=ok\|error}` | 通过 Redis pub/sub 广播新短码的结果 |
@@ -38,7 +38,7 @@ LinkForge 通过 Micrometer 暴露运行时指标，支持 `/actuator/metrics/**
 | | `linkforge.webhook.aggregate.flush{result=ok\|partial\|error}` | Webhook 聚合摘要冲刷结果 |
 | | `linkforge_outbox_oldest_pending_seconds` / `linkforge_webhook_oldest_pending_seconds` *(Prometheus Gauge)* | 最老待处理（含 `PROCESSING` 租约中）Outbox / Webhook 的积压秒数 |
 | | `linkforge_backlog_sampled_timestamp_seconds` *(Prometheus Gauge)* | 最近一次成功采样积压指标的 Unix 时间戳（用于告警防假死） |
-| **HTTP 与运行时** | `http.server.requests` | Spring Boot 内置 HTTP 延迟（开启 percentile 直方图与 SLO 桶） |
+| **HTTP 与运行时** | `http.server.requests` | Spring Boot 内置 HTTP 延迟（开启 percentile 直方图与 SLO 桶）；经 `HttpUriTagAllowList` 全量覆盖所有受管 Spring MVC 接口模板路径并保持 `/r/{code}`、`/r/{code}/unlock` 参数化，未登记或原始路径统一折叠为 `UNKNOWN` 防止高基数 |
 | | `hikaricp.*` / `jvm.*` | 数据库连接池与 JVM 内存/线程/GC 指标 |
 
 > 监控栈启动、Grafana 看板截图与积压告警配置见 [可观测性指南](../guides/observability.md)。

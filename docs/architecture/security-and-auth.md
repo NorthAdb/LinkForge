@@ -38,7 +38,7 @@
   - 仅被放行的请求写入 ZSET 占位（被拒请求不占名额）；
   - 每个 `429` 响应精确计算并返回 `Retry-After` 秒数；
   - Redis 异常时显式 **fail-open** 放行并递增 `linkforge.ratelimit.failopen`。
-- API Key 日配额采用 `Asia/Shanghai` 自然日固定窗口计数（零点重置）。
+- API Key 日配额采用原子 Lua 固定窗口脚本（`fixed_window.lua`，单次执行 `INCR` 并在首次写入或 `TTL == -1` 时设置/自愈过期时间），按统一业务时区 `LINKFORGE_TIMEZONE`（默认 `Asia/Shanghai`）零点重置；Redis 异常时同样显式 **fail-open** 放行并递增 `linkforge.ratelimit.failopen`。
 
 ### 客户端 IP 安全解析（`ClientIps`）
 - 默认 `LINKFORGE_TRUST_XFF=false`：直接读取 socket 对端 `request.getRemoteAddr()`，忽略客户端可伪造的 `X-Forwarded-For`。
@@ -54,7 +54,7 @@
 
 ### 密码保护短链
 - 建链/改链设置 `accessPassword`（4–64 字符）后，库内仅存 BCrypt 哈希，明文与哈希永不出现在 API 响应、CSV 导出或日志中。
-- 解锁接口 `POST /r/{code}/unlock` 严格坚持 **先两级限流（同 IP 同码 5 次/300s + 同码总量 50 次/300s），后执行 BCrypt 校验**，防止高开销哈希成为 CPU DoS 放大器。
+- 解锁接口 `POST /r/{code}/unlock` 严格坚持 **先两级限流（同 IP 同码 5 次/300s + 同码总量 50 次/300s），后执行 BCrypt 校验**，防止高开销哈希成为 CPU DoS 放大器；`RedirectResolutionService.unlock()` 在校验前对输入密码执行 `.trim()` 规范化，与建链/改链时的首尾空白裁剪行为保持一致。
 - 解锁成功后下发 `HttpOnly`、`SameSite=Lax` 的签名 Cookie `lf_ac_{code}`（值格式 `{exp}.{HMAC-SHA256}`），签名绑定 `linkId + code + exp + pwdVer`，修改或清除密码后旧 Cookie 立即失效。
 - `LinkAccessTokens` 对畸形 Base64 或非法格式 Cookie 安全捕获 `IllegalArgumentException` 并返回验证失败，不再触发 HTTP 500。
 
@@ -75,7 +75,7 @@
 - 权限白名单限定 `/api/links/**`；访问 `/api/keys/**`、`/api/webhooks/**`、`/api/auth/logout-all`、`/api/auth/change-password`、`/actuator/**` 均拒绝 `403`。
 
 ### Webhook 加密、并发投递与 DNS Rebinding 防护
-- **静态加密与防重放**：Endpoint Secret 采用 AES-256-GCM 加密落库（主密钥 `LINKFORGE_WEBHOOK_SECRET_KEY`）；投递携带 `X-LinkForge-Event-Id`、`X-LinkForge-Timestamp`（±300s 容差）与 `X-LinkForge-Signature: v1=HMAC-SHA256(secret, ts + "." + rawBody)`；Payload 最小化，不含原始 IP 与完整 UA/Referer。
+- **静态加密、掩码与防重放**：Endpoint Secret 采用 AES-256-GCM 加密落库（主密钥 `LINKFORGE_WEBHOOK_SECRET_KEY`）；管理接口返回的 `secretMasked` 由解密后的明文生成安全前缀掩码（`whsec_****` 形态，如保留 `whsec_` 与前 4 字符、不可读时降级为 `****`，永不切片 `v1:` 密文 IV 字节或回显完整密钥）；投递携带 `X-LinkForge-Event-Id`、`X-LinkForge-Timestamp`（±300s 容差）与 `X-LinkForge-Signature: v1=HMAC-SHA256(secret, ts + "." + rawBody)`；Payload 最小化，不含原始 IP 与完整 UA/Referer。
 - **多实例租约认领与有界并发投递（Flyway V23）**：`WebhookDeliveryRelay` 在短事务中通过 `FOR UPDATE SKIP LOCKED` 认领到期 `PENDING` 行与租约过期 `PROCESSING` 行（使用 DB 时钟 `locked_until` + `idx_webhook_del_status_lock` 索引，`LINKFORGE_WEBHOOK_RELAY_LEASE_SECONDS` 默认 `60s`），在事务外通过有界工作线程池（`LINKFORGE_WEBHOOK_RELAY_CONCURRENCY`，默认 `8`，上限 32，`@PreDestroy` 优雅停机）并行发包并以 `CompletableFuture.allOf` 汇合，消除多实例重复投递与慢/超时下游造成的跨租户队头阻塞；重试退避采用移位截断与溢出保护，结果回写严格校验 `status = 'PROCESSING'` 并清空 `locked_until`。同时为 `lf_webhook_delivery` 增补 `(endpoint_id, id)` 索引加速端点维度查询。
 - **SSRF 与 DNS Rebinding TOCTOU 封堵**：
   - 保存配置与每次出站前双重校验：仅允许 `http`/`https`，禁止 userinfo，拒绝解析出的环回、私网、链路本地（含 `169.254.169.254`）、CGNAT、IPv6 ULA，以及 **`::ffff:0:0:0/96`（SIIT）、`64:ff9b::/96`（Well-Known NAT64）、`64:ff9b:1::/48`（Local-Use NAT64）、`2001::/32`（Teredo）、`100::/64`（Discard-Only）与 `2001:db8::/32`（Documentation）** 特殊 IPv6 保留/转换网段，并禁止跟随 HTTP 重定向。

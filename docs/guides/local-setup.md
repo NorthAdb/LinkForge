@@ -68,7 +68,7 @@ docker run --rm -v "${PWD}:/app" -v linkforge_m2:/root/.m2 -w /app `
   maven:3.9-eclipse-temurin-17 mvn -B -DskipTests package
 ```
 
-构建产物位于 `target/linkforge-3.0.0.jar`。
+构建产物位于 `target/linkforge-3.1.0.jar`。
 
 ---
 
@@ -82,7 +82,7 @@ Spring Boot 不会自动加载 `.env` 文件，需先将变量导入当前终端
 set -a
 source .env
 set +a
-java -jar target/linkforge-3.0.0.jar
+java -jar target/linkforge-3.1.0.jar
 ```
 
 **Windows PowerShell：**
@@ -93,7 +93,7 @@ Get-Content .env | ForEach-Object {
   $name, $value = $_.Split('=', 2)
   Set-Item -Path "Env:$($name.Trim())" -Value $value
 }
-java -jar target/linkforge-3.0.0.jar
+java -jar target/linkforge-3.1.0.jar
 ```
 
 也可在导入环境变量后直接执行 `mvn spring-boot:run`。看到以下日志即表示服务启动就绪（Flyway 自动建表并完成 Bloom 过滤器初始化）：

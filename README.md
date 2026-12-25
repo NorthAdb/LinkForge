@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/NorthAdb/LinkForge/releases"><img src="https://img.shields.io/github/v/release/NorthAdb/LinkForge?style=flat-square&label=Release" alt="Release"></a>
   <a href="https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml"><img src="https://github.com/NorthAdb/LinkForge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/Java-17-orange?style=flat-square" alt="Java 17">
   <img src="https://img.shields.io/badge/Spring_Boot-3.3.5-6DB33F?style=flat-square" alt="Spring Boot 3.3.5">
@@ -114,7 +115,7 @@ cp .env.example .env && docker compose up -d && docker compose ps
 
 # 2. 编译并启动服务（默认监听 http://localhost:8080）
 mvn -q -DskipTests package
-set -a && source .env && set +a && java -jar target/linkforge-3.0.0.jar
+set -a && source .env && set +a && java -jar target/linkforge-3.1.0.jar
 
 # 3. 另开终端执行端到端冒烟（健康检查 → 登录 → 建链 → 302 跳转 → 禁用 404）
 bash scripts/smoke.sh
@@ -130,7 +131,7 @@ mvn -q "-DskipTests" package
 Get-Content .env | Where-Object { $_ -match '=' -and $_ -notmatch '^\s*#' } | ForEach-Object {
   $k, $v = $_.Split('=', 2); Set-Item "Env:$($k.Trim())" $v
 }
-java -jar target/linkforge-3.0.0.jar
+java -jar target/linkforge-3.1.0.jar
 ```
 
 </details>

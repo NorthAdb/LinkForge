@@ -66,6 +66,7 @@
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
+| `LINKFORGE_TIMEZONE` | `Asia/Shanghai` | 统一业务时区（对应 `linkforge.timezone`），同时作用于 `ApiKeyAuthFilter` 自然日配额切分与 `ClickStatsService.versionReport()` 版本归因统计窗口 |
 | `LINKFORGE_SYNC_CLICK_ENABLED` | `true` | 是否在跳转事务内同步写 `lf_click_log`（关闭后由消费端回填明细） |
 | `LINKFORGE_ASYNC_CLICK_ENABLED` | `true` | 是否启用 Outbox + RabbitMQ 异步点击管道 |
 | `LINKFORGE_MQ_RELAY_ENABLED` | `true` | Outbox Relay 定时投递开关 |
@@ -87,7 +88,7 @@
 |----------|--------|------|
 | `LINKFORGE_LINK_ACCESS_TTL_SECONDS` | `3600` | 密码短链解锁 Cookie 有效期（秒） |
 | `LINKFORGE_LINK_ACCESS_UNLOCK_IP_MAX` / `_CODE_MAX` / `_WINDOW_SECONDS` | `5` / `50` / `300` | 密码解锁两级前置限流（同 IP 同码 / 同码总量 / 窗口秒） |
-| `LINKFORGE_APIKEY_QUOTA_PER_MINUTE` / `_PER_DAY` / `_MAX_ACTIVE` | `120` / `10000` / `10` | API Key 默认分钟滑窗、自然日配额与单用户最大活跃数 |
+| `LINKFORGE_APIKEY_QUOTA_PER_MINUTE` / `_PER_DAY` / `_MAX_ACTIVE` | `120` / `10000` / `10` | API Key 默认分钟滑窗、自然日配额（按 `LINKFORGE_TIMEZONE` 零点重置）与单用户最大活跃数 |
 | `LINKFORGE_WEBHOOK_ENABLED` / `_SECRET_KEY` | `true` / 空 | Webhook 开关与 AES-256-GCM 静态加密主密钥（32 字节 Base64） |
 | `LINKFORGE_WEBHOOK_RELAY_FIXED_DELAY_MS` / `_MAX_ATTEMPTS` / `_ALLOW_PRIVATE_TARGETS` | `2000` / `8` / `false` | Webhook 投递间隔、最大重试次数与私网目标测试开关（生产必须 `false`） |
 | `LINKFORGE_WEBHOOK_RELAY_CONCURRENCY` / `_LEASE_SECONDS` | `8` / `60` | Webhook Relay 有界并发投递线程数（1..32）与 `FOR UPDATE SKIP LOCKED` 租约时长（秒） |

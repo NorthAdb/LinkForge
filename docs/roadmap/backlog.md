@@ -1,12 +1,6 @@
 # LinkForge 路线图与待办（Backlog）
 
-本页记录 LinkForge 后续工程与扩展性优化计划（P3）、已登记但未排期的功能演进项，以及当前明确不做（Non-Goals）的边界。历史阶段交付与验收记录见 [变更日志](../reference/changelog.md) 与 [性能对照报告](../benchmarks/redirect-benchmark.md)。
-
-## 后续优化计划（P3 · 可观测与细碎边界卫生）
-
-| 序号 | 领域 | 优化项 | 目标与预期收益 |
-|------|------|--------|----------------|
-| 1 | **可观测与边界细节** | 补齐 `HttpUriTagAllowList` 路径白名单并修复多处细碎一致性边界 | 补齐 `HttpUriTagAllowList` 遗漏的约 18 个接口路径（消除 Prometheus `uri="UNKNOWN"` 折叠）；修复 `WebhookService` 密钥掩码切片；统一点击统计与 API Key 配额时区口径；补齐密码短链 `unlock()` 密码 `.trim()` 与固定窗口限流的原子性及降级指标 |
+本页记录 LinkForge 已登记但未排期的功能演进项，以及当前明确不做（Non-Goals）的边界。历史阶段交付与验收记录见 [变更日志](../reference/changelog.md) 与 [性能对照报告](../benchmarks/redirect-benchmark.md)。
 
 ## 开放登记项（未排期）
 
@@ -29,6 +23,10 @@
 
 ## 近期已闭环里程碑
 
+- **v3.1.0 可观测与边界卫生收口（2026-12）**：
+  - **Prometheus HTTP URI 标签全量白名单**：补齐 `HttpUriTagAllowList` 对全部受管 Spring MVC 接口的模板路径覆盖（消除有效业务接口在 Prometheus 中被折叠为 `uri="UNKNOWN"`），同时保持 `/r/{code}` 与 `/r/{code}/unlock` 参数化、未登记路径统一收敛为 `UNKNOWN`。
+  - **API Key 固定窗口原子 Lua 与降级可观测**：`RedisRateLimiter.tryAcquireFixedWindow()` 升级为 `fixed_window.lua` 单脚本原子计数与 TTL 自愈（消除 `INCR` 后异常导致的无 TTL 永久键），Redis 故障时显式告警并递增 `linkforge.ratelimit.failopen`。
+  - **Webhook 掩码、密码解锁与业务时区一致性**：修复 `WebhookService` 密钥掩码为基于解密后明文生成 `whsec_****` 前缀（不再切片 `v1:` 密文 IV 字节）；`RedirectResolutionService.unlock()` 对输入密码执行 `.trim()` 规范化与建链/改密保持一致；新增 `linkforge.timezone`（环境变量 `LINKFORGE_TIMEZONE`，默认 `Asia/Shanghai`）统一 `ApiKeyAuthFilter` 自然日配额与 `ClickStatsService.versionReport()` 时区口径。
 - **多实例扩展、吞吐收口与架构治理（2026-12，Flyway V23）**：
   - **Outbox 与 Webhook 多实例租约 + 吞吐解除天花板**：`ClickOutboxRelay` 升级为 `FOR UPDATE SKIP LOCKED` 短事务租约认领与单周期有界多批排空（默认上限 20 批）；`WebhookDeliveryRelay` 升级为 `FOR UPDATE SKIP LOCKED` 租约认领 + 有界并发线程池（默认 8）与防溢出指数退避，消除多实例重复投递与慢下游队头阻塞；`BacklogGauges` 同步计入 `PENDING + PROCESSING` 租约中行防假零抖动。
   - **10 万行流式 CSV 导出与 UV 覆盖索引**：`GET /api/links/{code}/clicks/export` 改为 `StreamingResponseBody` 千行游标分批流式写出（前置索引溢出探测 `X-Export-Truncated`），消除大导出堆内存 OOM；V23 新增 `lf_click_log (link_id, clicked_at, ip)` 覆盖索引与 `lf_webhook_delivery (endpoint_id, id)` 索引，保留并明确 `lf_click_daily` 的异步对账角色并清理无用 `selectRange`。

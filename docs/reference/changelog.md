@@ -4,7 +4,16 @@
 
 ---
 
-## 2026-12 · 核心链路加固、多实例扩展与文档重构
+## v3.1.0（2026-12）· 路由版本化、多实例扩展、核心链路加固与可观测收口
+
+> **版本亮点**：在 `v3.0.0` 基础上演进至 Flyway **V16–V23**，完成版本化路由发布/回滚与按版本点击归因、RabbitMQ 4.4.1 升级、MySQL 同事务建链幂等、多实例租约化并发投递与流式大导出、核心服务模块化拆分，以及可观测与边界卫生收口。经同机 Linux（2 CPU / 1 GiB、并发 10、交替三轮 9000/9000 零错）实测验证：热路径 `lf_link_version` 查库由 `217–254` 降至 **`0`**，热 HEAD / 默认 GET / 仅 Outbox GET 中位吞吐较版本化前基线提升 **`+3.5%–+5.3%`**（详见 [性能压测报告](../benchmarks/redirect-benchmark.md)）。
+
+### 可观测性与边界卫生收口
+- **HTTP URI 标签白名单全量覆盖**：补齐 `HttpUriTagAllowList` 对全部受管 Spring MVC 路由模板的覆盖，消除合法管理接口在 Prometheus `http.server.requests` 中被折叠为 `uri="UNKNOWN"`；继续保持 `/r/{code}` 与 `/r/{code}/unlock` 参数化、未登记路径统一折叠为 `UNKNOWN`，确保低基数约束。
+- **固定窗口限流原子 Lua 与降级指标**：新增 `fixed_window.lua` 将 `RedisRateLimiter.tryAcquireFixedWindow()` 的计数与 TTL 设置/自愈合并为原子操作，并在 Redis 故障降级放行时同步记录告警日志与 `linkforge.ratelimit.failopen` 计数。
+- **Webhook 密钥掩码修复**：`WebhookService` 改为对解密后明文生成 `whsec_****` 前缀掩码（异常时安全回退 `****`），不再切片 AES-GCM `v1:` 密文 IV 字节。
+- **密码短链解锁归一化**：`RedirectResolutionService.unlock()` 在 BCrypt 校验前对输入密码执行 `.trim()`，与建链/改链密码裁剪语义对齐。
+- **统一业务时区配置**：新增 `linkforge.timezone`（环境变量 `LINKFORGE_TIMEZONE`，默认 `Asia/Shanghai`），统一 `ApiKeyAuthFilter` 自然日配额与 `ClickStatsService.versionReport()` 版本归因统计窗口时区口径。
 
 ### 多实例扩展、吞吐收口与架构治理（Flyway V23）
 - **Outbox 与 Webhook 多实例租约及并发投递**：为 `lf_outbox` 与 `lf_webhook_delivery` 增加 `locked_until` 列与 `(status, locked_until, id)` 租约索引（Flyway V23）。`ClickOutboxRelay` 升级为 `FOR UPDATE SKIP LOCKED` 短事务认领 + 单周期有界多批排空（默认上限 20 批，解除单周期单批吞吐上限）；`WebhookDeliveryRelay` 升级为 `FOR UPDATE SKIP LOCKED` 认领 + 有界并发池（默认 8 线程、`@PreDestroy` 优雅停机）与防溢出指数退避，消除多实例重复投递与慢下游跨租户队头阻塞；`BacklogGauges` 同步计入 `PENDING` 与 `PROCESSING` 状态防假零积压抖动。
