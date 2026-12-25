@@ -19,19 +19,35 @@ import java.util.Set;
 @Configuration
 public class HttpUriTagAllowList {
 
-    private static final Set<String> ALLOWED = Set.of(
+    static final Set<String> ALLOWED = Set.of(
+            // Redirect hot path (always parameterized — raw short codes collapse to UNKNOWN)
             "/r/{code}", "/r/{code}/unlock",
-            "/api/links", "/api/links/{code}", "/api/links/{code}/stats",
+            // Short links CRUD, bulk import/export, versions, preview, QR
+            "/api/links", "/api/links/export", "/api/links/import",
+            "/api/links/{code}", "/api/links/{code}/preview",
             "/api/links/{code}/versions", "/api/links/{code}/versions/{version}",
-            "/api/links/{code}/versions/{version}/rollback", "/api/links/{code}/preview",
-            "/api/links/{code}/stats/versions",
-            "/api/links/{code}/stats/breakdown", "/api/links/{code}/clicks",
-            "/api/links/export",
-            // C1 wave B: qr.png and qr-share must not collapse into UNKNOWN (javadoc above)
+            "/api/links/{code}/versions/{version}/rollback",
+            "/api/links/{code}/disable", "/api/links/{code}/enable",
             "/api/links/{code}/qr.png", "/api/links/{code}/qr-share",
-            "/api/auth/login", "/api/auth/register",
+            // Click stats, breakdown, A/B report, click logs & export
+            "/api/links/{code}/stats", "/api/links/{code}/stats/versions",
+            "/api/links/{code}/stats/breakdown", "/api/links/{code}/stats/ab-report",
+            "/api/links/{code}/clicks", "/api/links/{code}/clicks/export",
+            // Auth lifecycle
+            "/api/auth/login", "/api/auth/register", "/api/auth/accept-invitation",
+            "/api/auth/refresh", "/api/auth/logout", "/api/auth/logout-all",
+            "/api/auth/change-password",
+            // Tenant & team management
+            "/api/tenant/invitations", "/api/tenant/invitations/{id}",
+            "/api/tenant/members", "/api/tenant/members/{userId}",
+            "/api/tenant/members/{userId}/reset-password",
+            // API keys
             "/api/keys", "/api/keys/{id}",
-            "/api/webhooks/endpoint", "/api/webhooks/endpoint/{id}",
+            // Webhooks
+            "/api/webhooks/endpoint", "/api/webhooks/endpoint/rotate-secret",
+            // Internal admin ops
+            "/api/admin/bloom/rebuild",
+            // Health & actuator
             "/api/health",
             "/actuator/health", "/actuator/prometheus", "/actuator/metrics", "/actuator/info");
 

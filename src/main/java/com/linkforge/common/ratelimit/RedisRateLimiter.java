@@ -12,7 +12,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Sliding window log over a Redis ZSET (Lua, clocked by Redis TIME) — not a fixed
@@ -26,28 +25,33 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class RedisRateLimiter {
 
-    private static final DefaultRedisScript<List> SLIDING_WINDOW_SCRIPT = new DefaultRedisScript<>();
+    private static final DefaultRedisScript<List> SLIDING_WINDOW_SCRIPT =
+            loadScript("/redis/sliding_window.lua", List.class);
+    private static final DefaultRedisScript<Long> FIXED_WINDOW_SCRIPT =
+            loadScript("/redis/fixed_window.lua", Long.class);
 
-    static {
-        // Load the script text ONCE, here, through this class's own classloader.
-        // setLocation() instead defers the resource read to the first acquire()
-        // on an arbitrary request thread, whose context classloader may belong
-        // to an already-stopped web application instance (observed in the IT
-        // suite once enough Spring contexts had been created and evicted:
-        // "Illegal access: this web application instance has been stopped
-        // already. Could not load [redis/sliding_window.lua]") — every acquire
-        // then threw, degraded open, and rate limiting silently switched off.
-        // With the text embedded, no runtime resource access ever happens, and
-        // a missing script fails class initialization instead of failing open.
-        try (InputStream in = RedisRateLimiter.class.getResourceAsStream("/redis/sliding_window.lua")) {
+    // Load each script text ONCE at class init through this class's own classloader.
+    // setLocation() instead defers the resource read to the first acquire()
+    // on an arbitrary request thread, whose context classloader may belong
+    // to an already-stopped web application instance (observed in the IT
+    // suite once enough Spring contexts had been created and evicted:
+    // "Illegal access: this web application instance has been stopped
+    // already. Could not load [redis/sliding_window.lua]") — every acquire
+    // then threw, degraded open, and rate limiting silently switched off.
+    // With the text embedded, no runtime resource access ever happens, and
+    // a missing script fails class initialization instead of failing open.
+    private static <T> DefaultRedisScript<T> loadScript(String resourcePath, Class<T> resultType) {
+        DefaultRedisScript<T> script = new DefaultRedisScript<>();
+        try (InputStream in = RedisRateLimiter.class.getResourceAsStream(resourcePath)) {
             if (in == null) {
-                throw new IllegalStateException("redis/sliding_window.lua not found on the classpath");
+                throw new IllegalStateException(resourcePath + " not found on the classpath");
             }
-            SLIDING_WINDOW_SCRIPT.setScriptText(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            script.setScriptText(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         } catch (IOException ex) {
-            throw new IllegalStateException("could not load redis/sliding_window.lua", ex);
+            throw new IllegalStateException("could not load " + resourcePath, ex);
         }
-        SLIDING_WINDOW_SCRIPT.setResultType(List.class);
+        script.setResultType(resultType);
+        return script;
     }
 
     private final StringRedisTemplate stringRedisTemplate;
@@ -82,34 +86,25 @@ public class RedisRateLimiter {
     }
 
     /**
-     * Fixed-window counter (INCR + EXPIRE on the first hit), kept only for counters whose
-     * semantics are a calendar reset — the API key daily quota (Asia/Shanghai midnight).
-     * Degrades open on Redis errors like the sliding path; a window that fails to arm is
-     * best-effort reset so a key can never lock callers out forever.
+     * Atomic fixed-window counter (Lua INCR + EXPIRE with TTL == -1 self-heal),
+     * kept for counters whose semantics are a calendar reset — the API key daily
+     * quota (configured via {@code linkforge.timezone}). Degrades open on Redis
+     * errors and records the same {@code linkforge.ratelimit.failopen} metric as
+     * the sliding-window path.
      */
     public boolean tryAcquireFixedWindow(String key, int max, int windowSeconds) {
+        if (max <= 0) {
+            return false;
+        }
         Long count;
         try {
-            count = stringRedisTemplate.opsForValue().increment(key);
-        } catch (Exception ex) {
-            return true;
+            count = stringRedisTemplate.execute(FIXED_WINDOW_SCRIPT, List.of(key),
+                    String.valueOf(windowSeconds));
+        } catch (RuntimeException ex) {
+            return failOpen(key, "error", ex).allowed();
         }
         if (count == null) {
-            return true;
-        }
-        if (count == 1L) {
-            try {
-                Boolean armed = stringRedisTemplate.expire(key, windowSeconds, TimeUnit.SECONDS);
-                if (!Boolean.TRUE.equals(armed)) {
-                    stringRedisTemplate.delete(key);
-                }
-            } catch (Exception ex) {
-                try {
-                    stringRedisTemplate.delete(key);
-                } catch (Exception ignore) {
-                    log.warn("rate window {} left unarmed: {}", key, ex.getMessage());
-                }
-            }
+            return failOpen(key, "null", null).allowed();
         }
         return count <= max;
     }

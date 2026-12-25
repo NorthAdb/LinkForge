@@ -155,7 +155,7 @@ public class ClickStatsService {
     }
 
     public VersionClickReport versionReport(long linkId, Long version, int days) {
-        ZoneId zone = ZoneId.systemDefault();
+        ZoneId zone = properties.resolvedZoneId();
         LocalDateTime asOf = LocalDateTime.now(zone).truncatedTo(ChronoUnit.SECONDS);
         LocalDateTime from = asOf.toLocalDate().minusDays(days - 1L).atStartOfDay();
         return snapshotTx.execute(status -> {

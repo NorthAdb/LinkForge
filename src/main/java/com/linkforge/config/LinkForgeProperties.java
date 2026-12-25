@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 import org.springframework.validation.annotation.Validated;
 
+import java.time.ZoneId;
 import java.util.List;
 
 @Data
@@ -20,6 +21,13 @@ public class LinkForgeProperties {
     private Auth auth = new Auth();
     /** C1 wave B: origin scanners see in QR/share material; trailing slash trimmed on use. */
     private String publicBaseUrl = "http://localhost:8080";
+    /** Unified business timezone for calendar-day quotas and date-windowed reports. */
+    private String timezone = "Asia/Shanghai";
+
+    public ZoneId resolvedZoneId() {
+        String tz = timezone == null ? "" : timezone.trim();
+        return ZoneId.of(tz.isEmpty() ? "Asia/Shanghai" : tz);
+    }
     private Qr qr = new Qr();
     private ShortLink shortLink = new ShortLink();
     private Mq mq = new Mq();

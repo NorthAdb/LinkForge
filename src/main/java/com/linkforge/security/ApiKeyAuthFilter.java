@@ -28,8 +28,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -165,7 +165,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         return owner.getMustChangePassword() != null && owner.getMustChangePassword() == 1;
     }
 
-    /** Sliding minute window first, then the Asia/Shanghai calendar day (a fixed counter);
+    /** Sliding minute window first, then the business-timezone calendar day (a fixed counter);
      * fail-open inside RedisRateLimiter. */
     private boolean withinQuota(ApiKey key, HttpServletResponse response) throws IOException {
         LinkForgeProperties.ApiKey cfg = properties.getApiKey();
@@ -180,13 +180,13 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             writeQuotaExceeded(response, minute.retryAfterSeconds());
             return false;
         }
-        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        ZoneId zone = properties.resolvedZoneId();
         LocalDate today = LocalDate.now(zone);
         String day = today.format(DateTimeFormatter.BASIC_ISO_DATE);
         if (!rateLimiter.tryAcquireFixedWindow(rlPrefix + "day:" + key.getId() + ":" + day, perDay, 86_400)) {
             meterRegistry.counter("linkforge.apikey.quota.rejected", "window", "day").increment();
-            long secondsToMidnight = java.time.Duration.between(
-                    LocalDateTime.now(zone),
+            long secondsToMidnight = Duration.between(
+                    ZonedDateTime.now(zone),
                     today.plusDays(1).atStartOfDay(zone)).getSeconds();
             writeQuotaExceeded(response, Math.max(1, (int) secondsToMidnight));
             return false;

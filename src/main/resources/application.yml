@@ -93,6 +93,7 @@ linkforge:
     # Batch 2b: bearer-invitation lifetime (single-use, revocable; plan D4)
     invitation-expire-days: ${LINKFORGE_INVITATION_EXPIRE_DAYS:7}
   public-base-url: ${LINKFORGE_PUBLIC_BASE_URL:http://localhost:8080}
+  timezone: ${LINKFORGE_TIMEZONE:Asia/Shanghai}
   qr:
     # C1 wave B: QR share links; blank secret derives the HMAC key from the JWT secret.
     share-secret: ${LINKFORGE_QR_SHARE_SECRET:}

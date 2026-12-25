@@ -127,8 +127,9 @@ public class RedirectResolutionService {
         if (link.getAccessPasswordHash() == null) {
             return new ShortLinkService.UnlockResult(link, null);
         }
-        if (password == null || password.isBlank()
-                || !passwordEncoder.matches(password, link.getAccessPasswordHash())) {
+        String normalized = password == null ? "" : password.trim();
+        if (normalized.isEmpty()
+                || !passwordEncoder.matches(normalized, link.getAccessPasswordHash())) {
             meterRegistry.counter("linkforge.link.unlock", "result", "bad_password").increment();
             return new ShortLinkService.UnlockResult(link, null);
         }

@@ -199,9 +199,7 @@ public class WebhookService {
     }
 
     private Map<String, Object> toView(WebhookEndpoint endpoint) {
-        String secret = endpoint.getSecret();
-        String masked = secret != null && secret.length() > 8
-                ? secret.substring(0, 7) + "****" : "****";
+        String masked = maskSecret(endpoint.getSecret());
         Map<String, Object> view = new java.util.HashMap<>(Map.of(
                 "url", endpoint.getUrl(),
                 "enabled", Boolean.TRUE.equals(endpoint.getEnabled()),
@@ -214,6 +212,31 @@ public class WebhookService {
         view.put("aggregateMaxEvents", endpoint.getAggregateMaxEvents());
         view.put("lastDelivery", toLastDeliveryView(deliveryMapper.selectNewestByEndpoint(endpoint.getId())));
         return view;
+    }
+
+    /**
+     * Masks the decrypted plaintext signing secret (e.g. {@code whsec_abcd****}),
+     * never slicing the {@code v1:} AES-GCM ciphertext prefix. Falls back to
+     * {@code "****"} when the master key is unavailable or ciphertext is legacy/unreadable.
+     */
+    String maskSecret(String storedSecret) {
+        if (storedSecret == null || !cipher.isAvailable()) {
+            return "****";
+        }
+        String plaintext;
+        try {
+            plaintext = cipher.decrypt(storedSecret);
+        } catch (RuntimeException ex) {
+            log.warn("unable to decrypt webhook secret for masking: {}", ex.getMessage());
+            return "****";
+        }
+        if (plaintext == null) {
+            return "****";
+        }
+        if (plaintext.startsWith("whsec_") && plaintext.length() >= 10) {
+            return plaintext.substring(0, 10) + "****";
+        }
+        return plaintext.length() >= 8 ? plaintext.substring(0, 4) + "****" : "****";
     }
 
     private static Map<String, Object> toLastDeliveryView(WebhookDelivery last) {

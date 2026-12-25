@@ -2,26 +2,24 @@ package com.linkforge.common.ratelimit;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -30,16 +28,8 @@ class RedisRateLimiterTest {
     private static final String KEY = "k";
 
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
-    @SuppressWarnings("unchecked")
-    private final ValueOperations<String, String> ops = mock(ValueOperations.class);
     private final MeterRegistry meters = new SimpleMeterRegistry();
     private final RedisRateLimiter limiter = new RedisRateLimiter(redis, meters);
-
-    @BeforeEach
-    @SuppressWarnings("unchecked")
-    void wireOps() {
-        when(redis.opsForValue()).thenReturn(ops);
-    }
 
     @SuppressWarnings("unchecked")
     private void scriptReturns(List<Long> result) {
@@ -115,29 +105,49 @@ class RedisRateLimiterTest {
     }
 
     @Test
-    void fixedWindowCountsAndArmsOnce() {
-        when(ops.increment(KEY)).thenReturn(1L, 2L, 3L);
-        when(redis.expire(eq(KEY), anyLong(), any())).thenReturn(true);
+    @SuppressWarnings("unchecked")
+    void fixedWindowExecutesAtomicLuaScriptAndEnforcesLimit() {
+        when(redis.execute(any(RedisScript.class), eq(List.of(KEY)), eq("86400")))
+                .thenReturn(1L, 2L, 3L);
 
         assertTrue(limiter.tryAcquireFixedWindow(KEY, 2, 86_400));
         assertTrue(limiter.tryAcquireFixedWindow(KEY, 2, 86_400));
         assertFalse(limiter.tryAcquireFixedWindow(KEY, 2, 86_400));
-        verify(redis).expire(KEY, 86_400, TimeUnit.SECONDS);
+
+        ArgumentCaptor<RedisScript<Long>> scriptCaptor = ArgumentCaptor.forClass(RedisScript.class);
+        verify(redis, times(3)).execute(scriptCaptor.capture(), eq(List.of(KEY)), eq("86400"));
+        String lua = scriptCaptor.getValue().getScriptAsString();
+        assertTrue(lua.contains("INCR"), "fixed_window.lua must atomically INCR");
+        assertTrue(lua.contains("EXPIRE"), "fixed_window.lua must arm EXPIRE");
+        assertTrue(lua.contains("TTL"), "fixed_window.lua must self-heal TTL == -1");
+        assertEquals(0, failOpenCount("error"));
     }
 
     @Test
-    void fixedWindowDegradesOpenOnRedisFailure() {
-        when(ops.increment(KEY)).thenThrow(new RedisConnectionFailureException("down"));
-
-        assertTrue(limiter.tryAcquireFixedWindow(KEY, 2, 86_400));
+    void fixedWindowMaxAtOrBelowZeroRejectsWithoutTouchingRedis() {
+        assertFalse(limiter.tryAcquireFixedWindow(KEY, 0, 86_400));
+        verify(redis, never()).execute(any(RedisScript.class), anyList(), anyString());
     }
 
     @Test
-    void failedFixedWindowArmResetsKeyInsteadOfLockingForever() {
-        when(ops.increment(KEY)).thenReturn(1L);
-        when(redis.expire(eq(KEY), anyLong(), any())).thenThrow(new RedisConnectionFailureException("down"));
+    @SuppressWarnings("unchecked")
+    void fixedWindowDegradesOpenAndCountsErrorOnRedisFailure() {
+        when(redis.execute(any(RedisScript.class), eq(List.of(KEY)), eq("86400")))
+                .thenThrow(new RedisConnectionFailureException("down"));
 
         assertTrue(limiter.tryAcquireFixedWindow(KEY, 2, 86_400));
-        verify(redis).delete(KEY);
+        assertEquals(1, failOpenCount("error"));
+        assertEquals(0, failOpenCount("null"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void fixedWindowDegradesOpenAndCountsNullOnNullScriptResult() {
+        when(redis.execute(any(RedisScript.class), eq(List.of(KEY)), eq("86400")))
+                .thenReturn(null);
+
+        assertTrue(limiter.tryAcquireFixedWindow(KEY, 2, 86_400));
+        assertEquals(1, failOpenCount("null"));
+        assertEquals(0, failOpenCount("error"));
     }
 }

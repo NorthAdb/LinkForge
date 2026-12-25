@@ -168,10 +168,12 @@ class WebhookDeliveryIT extends AbstractIntegrationTest {
     void signedDeliveryFlowsThroughTheRealOutboxChain() throws Exception {
         String token = registerForToken();
         configureEndpoint(token, "/hook-signed");
-        String secret = body(rest.exchange("/api/webhooks/endpoint", org.springframework.http.HttpMethod.GET,
+        String secretMasked = body(rest.exchange("/api/webhooks/endpoint", org.springframework.http.HttpMethod.GET,
                 new org.springframework.http.HttpEntity<>(jsonHeaders(token)), String.class))
                 .path("data").path("secretMasked").asText();
-        assertTrue(secret.startsWith("v1:"), "GET only exposes the ciphertext mask");
+        assertTrue(secretMasked.startsWith("whsec_") && secretMasked.endsWith("****"),
+                "GET exposes masked plaintext prefix, got: " + secretMasked);
+        assertFalse(secretMasked.startsWith("v1:"), "secretMasked must never expose ciphertext prefix");
 
         // at rest only ciphertext is stored
         Long tenantId = tenantIdOf(token);
