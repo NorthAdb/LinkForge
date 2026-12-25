@@ -86,11 +86,57 @@ class WebhookTargetGuardTest {
     }
 
     @Test
-    void publicNat64TargetIsAllowed() throws Exception {
-        // 64:ff9b::808:808 embeds the public 8.8.8.8
-        WebhookTargetGuard guard = guard(new LinkForgeProperties(), "64:ff9b::808:808");
-        assertNull(guard.violationOf("http://target.test/hook"),
-                "a NAT64-wrapped PUBLIC address must pass");
+    void nat64WellKnownPrefixIsBlockedUnconditionally() throws Exception {
+        // P2-B #8a: reject all well-known NAT64 (64:ff9b::/96), even when the embedded IPv4 is public
+        for (String literal : new String[]{"64:ff9b::808:808", "64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1"}) {
+            WebhookTargetGuard guard = guard(new LinkForgeProperties(), literal);
+            assertNotNull(guard.violationOf("http://target.test/hook"),
+                    "NAT64 64:ff9b::/96 must be blocked unconditionally: " + literal);
+        }
+    }
+
+    @Test
+    void reservedAndTranslationIpv6RangesAreBlocked() throws Exception {
+        // P2-B #8a: SIIT IPv4-translated (::ffff:0:0:0/96), local-use NAT64 (64:ff9b:1::/48),
+        // well-known NAT64 (64:ff9b::/96), Teredo (2001::/32), Discard-Only (100::/64),
+        // and Documentation (2001:db8::/32).
+        String[] blocked = {
+                "::ffff:0:127.0.0.1",
+                "::ffff:0:8.8.8.8",
+                "64:ff9b:1::1",
+                "64:ff9b:1:abcd::7f00:1",
+                "64:ff9b::8.8.8.8",
+                "2001::1",
+                "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+                "100::1",
+                "100::ffff:ffff",
+                "2001:db8::1",
+                "2001:db8:abcd::42"
+        };
+        for (String literal : blocked) {
+            WebhookTargetGuard guard = guard(new LinkForgeProperties(), literal);
+            assertNotNull(guard.violationOf("https://target.test/hook"),
+                    "expected reserved/translation IPv6 to be blocked: " + literal);
+        }
+    }
+
+    @Test
+    void publicIpv6AddressesRemainAllowed() {
+        for (String literal : new String[]{
+                "2606:4700:4700::1111",
+                "2001:4860:4860::8888",
+                "2a00:1450:4001:800::200e"
+        }) {
+            WebhookTargetGuard guard = guard(new LinkForgeProperties(), literal);
+            assertNull(guard.violationOf("https://target.test/hook"),
+                    "expected public IPv6 to be allowed: " + literal);
+        }
+        // Bracketed public IPv6 literal URL through the real guard (no DNS lookup needed for IP literal)
+        WebhookTargetGuard realGuard = new WebhookTargetGuard(new LinkForgeProperties());
+        WebhookTargetGuard.ResolvedAddresses resolved =
+                realGuard.resolveForSend("https://[2606:4700:4700::1111]/hook");
+        assertNull(resolved.violationReason(), "bracketed public IPv6 literal URL must be allowed");
+        assertNotNull(resolved.pinned());
     }
 
     @Test

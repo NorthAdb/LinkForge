@@ -4,7 +4,6 @@ import com.linkforge.config.LinkForgeProperties;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -12,7 +11,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDateTime;
+import java.nio.file.attribute.FileTime;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -25,31 +24,42 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class PhishingPolicy {
 
     private final LinkForgeProperties properties;
     private final MeterRegistry meterRegistry;
     private final MaliciousHostSnapshot maliciousHostSnapshot;
+    /** Immutable properties-only base sets captured at construction time; reload()
+     * unions the freshly parsed file ONLY against these base sets so removed file
+     * entries disappear immediately instead of accumulating forever. */
+    private final Set<String> baseBlock;
+    private final Set<String> baseWarn;
 
     private volatile TargetPolicy.Config snapshot = TargetPolicy.Config.EMPTY;
     /** The local lists only (properties ∪ blocklist file). The feed hosts live in
      * {@link #snapshot}'s third set and are merged from this base, so a feed host
      * can never leak into the local block set and steal its reason attribution. */
     private volatile TargetPolicy.Config localConfig = TargetPolicy.Config.EMPTY;
-    private volatile LocalDateTime fileMtime;
+    private volatile FileTime fileMtime;
+
+    public PhishingPolicy(LinkForgeProperties properties,
+                          MeterRegistry meterRegistry,
+                          MaliciousHostSnapshot maliciousHostSnapshot) {
+        this.properties = properties;
+        this.meterRegistry = meterRegistry;
+        this.maliciousHostSnapshot = maliciousHostSnapshot;
+        this.baseBlock = Set.copyOf(normalize(properties.getPhishing().getBlockDomains()));
+        this.baseWarn = Set.copyOf(normalize(properties.getPhishing().getWarnDomains()));
+    }
 
     @PostConstruct
     void loadInitial() {
-        TargetPolicy.Config fromProperties = new TargetPolicy.Config(
-                normalize(properties.getPhishing().getBlockDomains()),
-                normalize(properties.getPhishing().getWarnDomains()));
         Set<String> fileBlock = new LinkedHashSet<>();
         Set<String> fileWarn = new LinkedHashSet<>();
-        if (fileConfigured() && parseFile(fromProperties, fileBlock, fileWarn) != null) {
+        if (fileConfigured() && parseFile(fileBlock, fileWarn)) {
             fileMtime = mtimeOf(Path.of(properties.getPhishing().getBlocklistFile()));
         }
-        localConfig = merge(fromProperties, fileBlock, fileWarn);
+        localConfig = mergeWithBase(fileBlock, fileWarn);
         snapshot = withFeed(localConfig);
         registerGauges();
         log.info("phishing policy loaded: {} block / {} warn domains", blockCount(), warnCount());
@@ -91,19 +101,17 @@ public class PhishingPolicy {
             return;
         }
         Path path = Path.of(properties.getPhishing().getBlocklistFile());
-        LocalDateTime mtime = mtimeOf(path);
+        FileTime mtime = mtimeOf(path);
         if (mtime != null && mtime.equals(fileMtime)) {
             meterRegistry.counter("linkforge.phishing.reload", "result", "unchanged").increment();
             return;
         }
-        TargetPolicy.Config current = localConfig;
         Set<String> fileBlock = new LinkedHashSet<>();
         Set<String> fileWarn = new LinkedHashSet<>();
-        TargetPolicy.Config parsed = parseFile(current, fileBlock, fileWarn);
-        if (parsed == null) {
+        if (!parseFile(fileBlock, fileWarn)) {
             return;
         }
-        localConfig = merge(parsed, fileBlock, fileWarn);
+        localConfig = mergeWithBase(fileBlock, fileWarn);
         snapshot = withFeed(localConfig);
         fileMtime = mtime;
         meterRegistry.counter("linkforge.phishing.reload", "result", "ok").increment();
@@ -115,10 +123,9 @@ public class PhishingPolicy {
                 && !properties.getPhishing().getBlocklistFile().isBlank();
     }
 
-    /** Parses the file into the given sets; on any failure keeps the given config,
-     * counts reload{result=failed} and returns null (caller keeps the old snapshot). */
-    private TargetPolicy.Config parseFile(TargetPolicy.Config fromProperties,
-                                          Set<String> fileBlock, Set<String> fileWarn) {
+    /** Parses the file into the given sets; on any failure counts reload{result=failed}
+     * and returns false so the caller keeps the previous snapshot. */
+    private boolean parseFile(Set<String> fileBlock, Set<String> fileWarn) {
         Path path = Path.of(properties.getPhishing().getBlocklistFile());
         try {
             for (String raw : Files.readAllLines(path)) {
@@ -132,21 +139,18 @@ public class PhishingPolicy {
                     fileBlock.add(TargetPolicy.normalizeEntry(line));
                 }
             }
+            return true;
         } catch (IOException | RuntimeException ex) {
             log.warn("phishing blocklist {} unreadable, keeping previous rules: {}",
                     path, ex.getMessage());
             meterRegistry.counter("linkforge.phishing.reload", "result", "failed").increment();
-            return null;
+            return false;
         }
-        return new TargetPolicy.Config(
-                union(fromProperties.blockDomains(), fileBlock),
-                union(fromProperties.warnDomains(), fileWarn));
     }
 
-    private static LocalDateTime mtimeOf(Path path) {
+    private static FileTime mtimeOf(Path path) {
         try {
-            return Files.getLastModifiedTime(path).toInstant().atZone(java.time.ZoneId.systemDefault())
-                    .toLocalDateTime();
+            return Files.getLastModifiedTime(path);
         } catch (IOException ex) {
             return null;
         }
@@ -158,11 +162,10 @@ public class PhishingPolicy {
         return Set.copyOf(merged);
     }
 
-    private static TargetPolicy.Config merge(TargetPolicy.Config fromProperties,
-                                             Set<String> fileBlock, Set<String> fileWarn) {
+    private TargetPolicy.Config mergeWithBase(Set<String> fileBlock, Set<String> fileWarn) {
         return new TargetPolicy.Config(
-                union(fromProperties.blockDomains(), fileBlock),
-                union(fromProperties.warnDomains(), fileWarn));
+                union(baseBlock, fileBlock),
+                union(baseWarn, fileWarn));
     }
 
     private static Set<String> normalize(java.util.List<String> entries) {

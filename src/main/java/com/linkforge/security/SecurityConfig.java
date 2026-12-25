@@ -1,5 +1,6 @@
 package com.linkforge.security;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,7 +39,10 @@ public class SecurityConfig {
                 .cors(Customizer.withDefaults())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> {
-                    auth.requestMatchers("/actuator/health", "/api/health").permitAll()
+                    // Allow internal Servlet ASYNC re-dispatches (e.g. StreamingResponseBody after
+                    // the initial REQUEST dispatch has already been authenticated and authorized).
+                    auth.dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
+                            .requestMatchers("/actuator/health", "/api/health").permitAll()
                             // Session- and credential-mutating endpoints require an interactive JWT (ROLE_USER);
                             // placed before /api/auth/** permitAll so API keys (ROLE_API_KEY) get 403 and
                             // unauthenticated requests get 401.

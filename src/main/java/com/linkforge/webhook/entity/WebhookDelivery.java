@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 public class WebhookDelivery {
 
     public static final String STATUS_PENDING = "PENDING";
+    public static final String STATUS_PROCESSING = "PROCESSING";
     public static final String STATUS_SENT = "SENT";
     /** Terminal state (this repo's dead-letter equivalent); manual replay is a SQL UPDATE back to PENDING. */
     public static final String STATUS_FAILED = "FAILED";
@@ -27,6 +28,7 @@ public class WebhookDelivery {
     private String status;
     private Integer attempts;
     private LocalDateTime nextAttemptAt;
+    private LocalDateTime lockedUntil;
     private Integer lastStatusCode;
     private String lastError;
     private LocalDateTime createdAt;

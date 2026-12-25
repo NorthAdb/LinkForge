@@ -28,6 +28,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -92,19 +93,46 @@ public class SessionService {
     }
 
     /**
-     * Starts a NEW family for a fresh login/register and returns the raw refresh
-     * token (the only place the raw value ever exists server-side). Every login
-     * is its own family, so logging out one device never disturbs another.
+     * Starts a NEW family for a newly created account (register / accept-invitation)
+     * and returns the raw refresh token (the only place the raw value ever exists
+     * server-side). Every login is its own family, so logging out one device never
+     * disturbs another.
      *
      * <p>The mint runs under the user's row lock and re-verifies the account is
-     * still active: an account disabled or removed between credential
-     * verification (AuthService) and this call never gets a session minted.
+     * still active.
      */
     public String startSession(Long userId, HttpServletRequest request) {
+        return startSessionInternal(userId, false, 0, null, request);
+    }
+
+    /**
+     * P2-B #8b: login-path session creation that closes the BCrypt-to-session
+     * TOCTOU window without holding a DB lock during BCrypt. Under the user's
+     * {@code FOR UPDATE} row lock, re-verifies that the account is still active AND
+     * that neither {@code token_version} nor {@code password_hash} changed since
+     * {@link com.linkforge.user.service.AuthService#login} verified the password.
+     * A concurrent password reset, password change, logout-all, or disable aborts
+     * with 401 without minting any refresh token.
+     */
+    public String startSession(Long userId, int expectedTokenVersion,
+                               String expectedPasswordHash, HttpServletRequest request) {
+        return startSessionInternal(userId, true, expectedTokenVersion, expectedPasswordHash, request);
+    }
+
+    private String startSessionInternal(Long userId, boolean verifyCredentials,
+                                        int expectedTokenVersion, String expectedPasswordHash,
+                                        HttpServletRequest request) {
         return tx.execute(status -> {
             UserAccount user = userAccountMapper.selectForUpdate(userId);
             if (!isActive(user)) {
                 throw new BizException(401, "invalid credentials");
+            }
+            if (verifyCredentials) {
+                if (tokenVersionOf(user) != expectedTokenVersion
+                        || expectedPasswordHash == null
+                        || !Objects.equals(user.getPasswordHash(), expectedPasswordHash)) {
+                    throw new BizException(401, "invalid credentials");
+                }
             }
             Minted minted = prepare(userId, UUID.randomUUID().toString(), request);
             refreshTokenMapper.insert(minted.row());

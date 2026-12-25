@@ -33,6 +33,11 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -285,51 +290,73 @@ public class ClickStatsService {
                 result.reason() == null ? null : result.reason().name(), rows);
     }
 
-    /** One raw-click export: CSV body plus whether the row cap cut it short. */
-    public record ClicksExport(String csv, boolean truncated, long exportedRows) {
+    /** Prepared streaming export plan: truncation is probed upfront so HTTP headers
+     * can be committed before batch-by-batch CSV streaming begins. */
+    public record ClicksExportStream(boolean truncated,
+                                     Long linkId,
+                                     LocalDateTime from,
+                                     LocalDateTime toExclusive,
+                                     int maxRows) {
     }
 
     private static final int EXPORT_BATCH = 1000;
 
     /**
-     * Batch 3b: raw click rows of the window as CSV, stitched from id-cursor
-     * batches of at most {@value #EXPORT_BATCH} (never one unbounded select).
-     * The cap is an operator property; hitting it appends a truncation comment
-     * line and flags the result so the controller can set X-Export-Truncated.
-     * Columns are exactly what lf_click_log stores — no derived dimensions.
+     * Batch 3b + P2-A: prepares a streaming raw-click CSV export for the window.
+     * Runs a bounded index-only probe ({@code LIMIT 1 OFFSET maxRows}) so the
+     * controller can emit {@code X-Export-Truncated: true} before streaming the
+     * body without buffering up to 100k rows in memory.
      */
-    public ClicksExport exportClicks(Long linkId, int days) {
+    public ClicksExportStream prepareClicksExport(Long linkId, int days) {
         LocalDate today = LocalDate.now();
         LocalDateTime from = today.minusDays(days - 1L).atStartOfDay();
         LocalDateTime toExclusive = today.plusDays(1).atStartOfDay();
         int maxRows = Math.max(1, properties.getClicksExportMaxRows());
-        StringBuilder sb = new StringBuilder("\uFEFFclicked_at,ip,user_agent,referer,variant\n");
+        boolean truncated = clickLogMapper.probeExportOverflow(linkId, from, toExclusive, maxRows) != null;
+        return new ClicksExportStream(truncated, linkId, from, toExclusive, maxRows);
+    }
+
+    /**
+     * Streams raw click rows batch-by-batch (at most {@value #EXPORT_BATCH} rows
+     * per query) directly into {@code outputStream} with UTF-8 BOM and spreadsheet
+     * formula escaping. Peak heap stays O(batch) rather than O(maxRows).
+     */
+    public long writeClicksExport(ClicksExportStream plan, OutputStream outputStream) throws IOException {
+        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8));
+        writer.write("\uFEFFclicked_at,ip,user_agent,referer,variant\n");
         long lastId = 0;
         long exported = 0;
+        int maxRows = plan.maxRows();
         while (exported < maxRows) {
             int batchSize = (int) Math.min(EXPORT_BATCH, maxRows - exported);
-            List<ClickLog> batch = clickLogMapper.selectExportBatch(linkId, from, toExclusive, lastId, batchSize);
+            List<ClickLog> batch = clickLogMapper.selectExportBatch(
+                    plan.linkId(), plan.from(), plan.toExclusive(), lastId, batchSize);
             if (batch.isEmpty()) {
                 break;
             }
             for (ClickLog row : batch) {
-                sb.append(clickCsvRow(row));
+                writer.write(clickCsvRow(row));
                 exported++;
                 lastId = row.getId();
             }
+            writer.flush();
             if (batch.size() < batchSize) {
                 break;
             }
         }
-        boolean truncated = false;
-        if (exported >= maxRows) {
-            // A full final batch proves nothing by itself; probe one more row.
-            truncated = !clickLogMapper.selectExportBatch(linkId, from, toExclusive, lastId, 1).isEmpty();
-            if (truncated) {
-                sb.append("# truncated at ").append(maxRows).append(" rows\n");
-            }
+        boolean truncated = plan.truncated();
+        if (!truncated && exported >= maxRows) {
+            // A concurrent click arrived after the upfront probe; still emit the truncation comment.
+            truncated = !clickLogMapper.selectExportBatch(
+                    plan.linkId(), plan.from(), plan.toExclusive(), lastId, 1).isEmpty();
         }
-        return new ClicksExport(sb.toString(), truncated, exported);
+        if (truncated) {
+            writer.write("# truncated at ");
+            writer.write(Integer.toString(maxRows));
+            writer.write(" rows\n");
+        }
+        writer.flush();
+        return exported;
     }
 
     private static String clickCsvRow(ClickLog row) {

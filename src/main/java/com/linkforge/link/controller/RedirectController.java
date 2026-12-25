@@ -1,6 +1,7 @@
 package com.linkforge.link.controller;
 
 import com.linkforge.link.service.RedirectOutcome;
+import com.linkforge.link.service.RedirectResolutionService;
 import com.linkforge.link.service.ShortLinkService;
 import com.linkforge.link.support.GatePages;
 import com.linkforge.link.support.LinkAccessTokens;
@@ -30,21 +31,21 @@ public class RedirectController {
 
     private static final MediaType HTML_UTF8 = new MediaType("text", "html", StandardCharsets.UTF_8);
 
-    private final ShortLinkService shortLinkService;
+    private final RedirectResolutionService redirectResolutionService;
     private final LinkAccessTokens linkAccessTokens;
 
     @GetMapping("/r/{code}")
     public ResponseEntity<String> redirect(
             @Parameter(description = "short code, case-sensitive (exact match)")
             @PathVariable String code, HttpServletRequest request) {
-        return render(shortLinkService.resolveForGet(code, request), code, true);
+        return render(redirectResolutionService.resolveRedirect(code, request), code, true);
     }
 
     @RequestMapping(value = "/r/{code}", method = RequestMethod.HEAD)
     public ResponseEntity<String> probe(
             @Parameter(description = "short code, case-sensitive (exact match)")
             @PathVariable String code, HttpServletRequest request) {
-        return render(shortLinkService.resolveForProbe(code, request), code, false);
+        return render(redirectResolutionService.resolveHead(code, request), code, false);
     }
 
     /** B3 unlock: anonymous form post by design; rate limiting and BCrypt live in the
@@ -56,7 +57,7 @@ public class RedirectController {
             @RequestParam(value = "flow", required = false) String flow,
             HttpServletRequest request) {
         boolean browser = "browser".equals(flow);
-        ShortLinkService.UnlockResult result = shortLinkService.unlock(code, password, request);
+        ShortLinkService.UnlockResult result = redirectResolutionService.unlock(code, password, request);
         if (result.unlocked()) {
             ResponseCookie cookie = ResponseCookie.from(linkAccessTokens.cookieName(code), result.cookieValue())
                     .path("/r/" + code)

@@ -140,11 +140,20 @@ public final class TargetPolicy {
         }
     }
 
+    /** O(labels) label-boundary suffix lookup against a hash-backed entry set. */
     private static boolean matchesAny(String host, Set<String> entries) {
-        for (String entry : entries) {
-            if (host.equals(entry) || host.endsWith("." + entry)) {
+        if (entries.isEmpty()) {
+            return false;
+        }
+        if (entries.contains(host)) {
+            return true;
+        }
+        int dot = host.indexOf('.');
+        while (dot >= 0 && dot + 1 < host.length()) {
+            if (entries.contains(host.substring(dot + 1))) {
                 return true;
             }
+            dot = host.indexOf('.', dot + 1);
         }
         return false;
     }

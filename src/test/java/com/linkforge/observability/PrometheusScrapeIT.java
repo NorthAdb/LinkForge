@@ -144,6 +144,25 @@ class PrometheusScrapeIT extends AbstractIntegrationTest {
         });
     }
 
+    @Test
+    void backlogGaugesCountProcessingLeasedRows() {
+        String eventId = "it-prom-proc-" + UUID.randomUUID();
+        jdbc.update(
+                "INSERT INTO lf_outbox (event_id, payload, status, locked_until) "
+                        + "VALUES (?, ?, 'PROCESSING', DATE_ADD(NOW(), INTERVAL 300 SECOND))",
+                eventId, "{\"it\":true}");
+        try {
+            await().atMost(java.time.Duration.ofSeconds(10)).untilAsserted(() -> {
+                String body = scrape("Bearer " + TOKEN).getBody();
+                assertNotNull(body);
+                assertTrue(moreThan(body, "linkforge_outbox_pending", 1),
+                        "PROCESSING leased rows must count toward outbox pending backlog");
+            });
+        } finally {
+            jdbc.update("DELETE FROM lf_outbox WHERE event_id = ?", eventId);
+        }
+    }
+
     private static boolean moreThan(String body, String metric, long min) {
         // gauge samples export as `name{labels} value` — parse the trailing number
         return body.lines()

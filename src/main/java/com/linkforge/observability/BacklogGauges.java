@@ -20,17 +20,19 @@ import java.util.function.ToLongFunction;
 @RequiredArgsConstructor
 public class BacklogGauges {
 
+    // Count both PENDING and leased PROCESSING rows as undelivered backlog so
+    // in-flight or crashed-lease rows never produce a false-zero backlog/age dip.
     private static final String SAMPLE_SQL = """
             SELECT outbox_pending, webhook_pending, webhook_failed,
                    GREATEST(0, COALESCE(TIMESTAMPDIFF(SECOND, outbox_oldest, NOW()), 0)) AS outbox_age,
                    GREATEST(0, COALESCE(TIMESTAMPDIFF(SECOND, webhook_oldest, NOW()), 0)) AS webhook_age,
                    UNIX_TIMESTAMP() AS sampled_at
             FROM (
-                SELECT (SELECT COUNT(*) FROM lf_outbox WHERE status = 'PENDING') AS outbox_pending,
-                       (SELECT COUNT(*) FROM lf_webhook_delivery WHERE status = 'PENDING') AS webhook_pending,
+                SELECT (SELECT COUNT(*) FROM lf_outbox WHERE status IN ('PENDING', 'PROCESSING')) AS outbox_pending,
+                       (SELECT COUNT(*) FROM lf_webhook_delivery WHERE status IN ('PENDING', 'PROCESSING')) AS webhook_pending,
                        (SELECT COUNT(*) FROM lf_webhook_delivery WHERE status = 'FAILED') AS webhook_failed,
-                       (SELECT MIN(created_at) FROM lf_outbox WHERE status = 'PENDING') AS outbox_oldest,
-                       (SELECT MIN(created_at) FROM lf_webhook_delivery WHERE status = 'PENDING') AS webhook_oldest
+                       (SELECT MIN(created_at) FROM lf_outbox WHERE status IN ('PENDING', 'PROCESSING')) AS outbox_oldest,
+                       (SELECT MIN(created_at) FROM lf_webhook_delivery WHERE status IN ('PENDING', 'PROCESSING')) AS webhook_oldest
             ) backlog
             """;
 

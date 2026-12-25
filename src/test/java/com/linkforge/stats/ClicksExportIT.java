@@ -177,6 +177,22 @@ class ClicksExportIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void exportAtExactCapIsNotFlaggedTruncated() throws Exception {
+        String token = registerForToken();
+        String code = createLink(token, "https://example.com/export-exact-" + unique(""));
+        for (int i = 0; i < 5; i++) {
+            seedClick(code, LocalDateTime.now(), "Exact Agent " + i);
+        }
+        ResponseEntity<String> export = get("/api/links/" + code + "/clicks/export", token);
+        assertEquals(200, export.getStatusCode().value(), export.getBody());
+        assertNull(export.getHeaders().getFirst("X-Export-Truncated"));
+        assertTrue(export.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)
+                .contains("clicks-" + code + ".csv"));
+        assertEquals(5, dataRows(export.getBody()));
+        assertFalse(export.getBody().contains("# truncated"), export.getBody());
+    }
+
+    @Test
     void exportWindowFollowsTheDaysConvention() throws Exception {
         String token = registerForToken();
         String code = createLink(token, "https://example.com/export-win-" + unique(""));

@@ -120,6 +120,25 @@ public class WebhookTargetGuard {
             }
             return null;
         }
+        // IPv6 reserved / translation / special-purpose ranges
+        if (isIpv4Translated(bytes)) {
+            return "IPv4-translated block (::ffff:0:0:0/96)";
+        }
+        if (isNat64WellKnown(bytes)) {
+            return "NAT64 well-known prefix (64:ff9b::/96)";
+        }
+        if (isNat64LocalUse(bytes)) {
+            return "NAT64 local-use prefix (64:ff9b:1::/48)";
+        }
+        if (isTeredo(bytes)) {
+            return "Teredo tunneling prefix (2001::/32)";
+        }
+        if (isDiscardOnly(bytes)) {
+            return "discard-only prefix (100::/64)";
+        }
+        if (isDocumentation(bytes)) {
+            return "documentation prefix (2001:db8::/32)";
+        }
         // IPv6 with an embedded IPv4 falls back to the v4 rules; ULA fc00::/7 is blocked
         byte[] embedded = embeddedIpv4(bytes);
         if (embedded != null) {
@@ -135,27 +154,76 @@ public class WebhookTargetGuard {
         return null;
     }
 
-    /**
-     * Extracts the IPv4 embedded in ::ffff:0:0/96 (mapped), ::/96 (compatible),
-     * 64:ff9b::/96 (NAT64) and 2002::/16 (6to4); null when the address embeds none.
-     */
-    private static byte[] embeddedIpv4(byte[] bytes) {
-        boolean allZeroPrefix = true;
-        for (int i = 0; i < 12; i++) {
+    /** RFC 2765: ::ffff:0:0:0/96 (0000:0000:0000:0000:ffff:0000::/96) IPv4-translated / SIIT. */
+    private static boolean isIpv4Translated(byte[] bytes) {
+        return bytes.length == 16
+                && allZero(bytes, 0, 8)
+                && bytes[8] == (byte) 0xFF && bytes[9] == (byte) 0xFF
+                && bytes[10] == 0 && bytes[11] == 0;
+    }
+
+    /** RFC 6052: 64:ff9b::/96 well-known NAT64 prefix. */
+    private static boolean isNat64WellKnown(byte[] bytes) {
+        return bytes.length == 16
+                && bytes[0] == 0x00 && bytes[1] == 0x64
+                && bytes[2] == (byte) 0xFF && bytes[3] == (byte) 0x9B
+                && allZero(bytes, 4, 12);
+    }
+
+    /** RFC 8215: 64:ff9b:1::/48 local-use NAT64 prefix. */
+    private static boolean isNat64LocalUse(byte[] bytes) {
+        return bytes.length == 16
+                && bytes[0] == 0x00 && bytes[1] == 0x64
+                && bytes[2] == (byte) 0xFF && bytes[3] == (byte) 0x9B
+                && bytes[4] == 0x00 && bytes[5] == 0x01;
+    }
+
+    /** RFC 4380: 2001::/32 Teredo tunneling. */
+    private static boolean isTeredo(byte[] bytes) {
+        return bytes.length == 16
+                && bytes[0] == 0x20 && bytes[1] == 0x01
+                && bytes[2] == 0x00 && bytes[3] == 0x00;
+    }
+
+    /** RFC 6666: 100::/64 Discard-Only. */
+    private static boolean isDiscardOnly(byte[] bytes) {
+        return bytes.length == 16
+                && bytes[0] == 0x01 && bytes[1] == 0x00
+                && allZero(bytes, 2, 8);
+    }
+
+    /** RFC 3849: 2001:db8::/32 Documentation. */
+    private static boolean isDocumentation(byte[] bytes) {
+        return bytes.length == 16
+                && bytes[0] == 0x20 && bytes[1] == 0x01
+                && bytes[2] == 0x0D && bytes[3] == (byte) 0xB8;
+    }
+
+    private static boolean allZero(byte[] bytes, int fromInclusive, int toExclusive) {
+        for (int i = fromInclusive; i < toExclusive; i++) {
             if (bytes[i] != 0) {
-                allZeroPrefix = false;
-                break;
+                return false;
             }
         }
-        if (allZeroPrefix) {
-            // JDK already folds ::ffff:a.b.c.d into an Inet4Address, so this path only
-            // sees the ::/96-compatible form; either way the trailing 4 bytes are the IPv4.
+        return true;
+    }
+
+    /**
+     * Extracts the IPv4 embedded in ::ffff:0:0/96 (mapped), ::/96 (compatible),
+     * and 2002::/16 (6to4); null when the address embeds none.
+     */
+    private static byte[] embeddedIpv4(byte[] bytes) {
+        if (bytes.length != 16) {
+            return null;
+        }
+        if (allZero(bytes, 0, 12)) {
+            // ::/96 IPv4-compatible form; trailing 4 bytes are the embedded IPv4.
             return Arrays.copyOfRange(bytes, 12, 16);
         }
-        if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == (byte) 0xFF && bytes[3] == (byte) 0x9B
-                && bytes[4] == 0 && bytes[5] == 0 && bytes[6] == 0 && bytes[7] == 0
-                && bytes[8] == 0 && bytes[9] == 0 && bytes[10] == 0 && bytes[11] == 0) {
-            return Arrays.copyOfRange(bytes, 12, 16); // 64:ff9b::a.b.c.d
+        if (allZero(bytes, 0, 10) && bytes[10] == (byte) 0xFF && bytes[11] == (byte) 0xFF) {
+            // Defensive: JDK normally folds ::ffff:a.b.c.d into Inet4Address, but
+            // handle raw 16-byte IPv4-mapped form if ever passed directly.
+            return Arrays.copyOfRange(bytes, 12, 16);
         }
         if (bytes[0] == 0x20 && bytes[1] == 0x02) {
             return new byte[]{bytes[2], bytes[3], bytes[4], bytes[5]}; // 2002:a.b.c.d::/16

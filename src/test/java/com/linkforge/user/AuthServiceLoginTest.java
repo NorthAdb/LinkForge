@@ -108,4 +108,23 @@ class AuthServiceLoginTest {
         verify(tenantMapper, never()).selectOne(any());
         verify(passwordEncoder, never()).matches(anyString(), anyString());
     }
+
+    @Test
+    void validLoginReturnsAuthenticatedUserAccount() {
+        when(tenantMapper.selectOne(any())).thenReturn(activeTenant());
+        UserAccount user = new UserAccount();
+        user.setId(7L);
+        user.setTenantId(1L);
+        user.setUsername("admin");
+        user.setPasswordHash("stored-hash");
+        user.setStatus(1);
+        user.setTokenVersion(3);
+        when(userAccountMapper.selectOne(any())).thenReturn(user);
+        when(passwordEncoder.matches("whatever-123456", "stored-hash")).thenReturn(true);
+
+        UserAccount authenticated = authService.login(request, httpRequest);
+        assertEquals(7L, authenticated.getId());
+        assertEquals(3, authenticated.getTokenVersion());
+        assertEquals("stored-hash", authenticated.getPasswordHash());
+    }
 }

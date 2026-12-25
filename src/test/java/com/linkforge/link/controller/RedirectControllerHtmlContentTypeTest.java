@@ -2,6 +2,7 @@ package com.linkforge.link.controller;
 
 import com.linkforge.link.entity.ShortLink;
 import com.linkforge.link.service.RedirectOutcome;
+import com.linkforge.link.service.RedirectResolutionService;
 import com.linkforge.link.service.ShortLinkService;
 import com.linkforge.link.support.LinkAccessTokens;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,7 +33,7 @@ import static org.mockito.Mockito.when;
 class RedirectControllerHtmlContentTypeTest {
 
     @Mock
-    private ShortLinkService shortLinkService;
+    private RedirectResolutionService redirectResolutionService;
     @Mock
     private LinkAccessTokens linkAccessTokens;
 
@@ -40,16 +41,16 @@ class RedirectControllerHtmlContentTypeTest {
 
     @BeforeEach
     void setUp() {
-        controller = new RedirectController(shortLinkService, linkAccessTokens);
+        controller = new RedirectController(redirectResolutionService, linkAccessTokens);
     }
 
     @Test
     void lockedBlockedAndWarnGetsAreHtml() {
-        when(shortLinkService.resolveForGet(eq("locked"), any()))
+        when(redirectResolutionService.resolveRedirect(eq("locked"), any()))
                 .thenReturn(new RedirectOutcome.Locked(null));
-        when(shortLinkService.resolveForGet(eq("blocked"), any()))
+        when(redirectResolutionService.resolveRedirect(eq("blocked"), any()))
                 .thenReturn(new RedirectOutcome.Blocked());
-        when(shortLinkService.resolveForGet(eq("warn"), any()))
+        when(redirectResolutionService.resolveRedirect(eq("warn"), any()))
                 .thenReturn(new RedirectOutcome.Warn("warn", "https://warn.example/x", "warn.example"));
 
         assertHtml(controller.redirect("locked", new MockHttpServletRequest()));
@@ -63,7 +64,7 @@ class RedirectControllerHtmlContentTypeTest {
     void wrongPasswordUnlockPageIsHtml() {
         ShortLink link = new ShortLink();
         link.setAccessPasswordHash("hash");
-        when(shortLinkService.unlock(eq("locked"), eq("nope"), any()))
+        when(redirectResolutionService.unlock(eq("locked"), eq("nope"), any()))
                 .thenReturn(new ShortLinkService.UnlockResult(link, null));
 
         ResponseEntity<String> resp = controller.unlock("locked", "nope", null, new MockHttpServletRequest());
@@ -73,9 +74,9 @@ class RedirectControllerHtmlContentTypeTest {
 
     @Test
     void headAndRedirectDoNotPretendToBeHtmlBodies() {
-        when(shortLinkService.resolveForProbe(eq("locked"), any()))
+        when(redirectResolutionService.resolveHead(eq("locked"), any()))
                 .thenReturn(new RedirectOutcome.Locked(null));
-        when(shortLinkService.resolveForGet(eq("open"), any()))
+        when(redirectResolutionService.resolveRedirect(eq("open"), any()))
                 .thenReturn(new RedirectOutcome.Redirect(null, "https://example.com/ok", null));
 
         ResponseEntity<String> head = controller.probe("locked", new MockHttpServletRequest());

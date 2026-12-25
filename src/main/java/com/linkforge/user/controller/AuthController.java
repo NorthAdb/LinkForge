@@ -12,6 +12,7 @@ import com.linkforge.user.dto.LoginResponse;
 import com.linkforge.user.dto.LogoutRequest;
 import com.linkforge.user.dto.RefreshRequest;
 import com.linkforge.user.dto.RegisterRequest;
+import com.linkforge.user.entity.UserAccount;
 import com.linkforge.user.service.AuthService;
 import com.linkforge.user.service.TeamService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,9 +35,11 @@ public class AuthController {
     @PostMapping("/login")
     public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest request,
                                             HttpServletRequest httpRequest) {
-        LoginResponse response = authService.login(request, httpRequest);
-        response.setRefreshToken(sessionService.startSession(response.getUserId(), httpRequest));
-        return ApiResponse.ok(response);
+        UserAccount user = authService.login(request, httpRequest);
+        int expectedTokenVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
+        String refreshToken = sessionService.startSession(
+                user.getId(), expectedTokenVersion, user.getPasswordHash(), httpRequest);
+        return ApiResponse.ok(authService.buildLoginResponse(user, refreshToken));
     }
 
     @PostMapping("/register")

@@ -42,6 +42,13 @@ public class LinkForgeProperties {
     private Metrics metrics = new Metrics();
     private Retention retention = new Retention();
     private Idempotency idempotency = new Idempotency();
+    private Admin admin = new Admin();
+
+    @Data
+    public static class Admin {
+        /** Dedicated platform ops token for internal admin endpoints; blank fails closed. */
+        private String opsToken = "";
+    }
 
     @Data
     public static class Idempotency {
@@ -105,8 +112,6 @@ public class LinkForgeProperties {
         private String blocklistFile = "";
         /** @Scheduled reads millis (its placeholder parsing knows no Boot duration style). */
         private long reloadIntervalMs = 30000;
-        /** Create/update rejects userinfo targets (https://user@host); existing rows only warn. */
-        private boolean rejectUserinfo = true;
     }
 
     @Data
@@ -168,6 +173,10 @@ public class LinkForgeProperties {
         /** A7 relay: drains PENDING outbox rows to RabbitMQ. */
         private boolean relayEnabled = true;
         private int relayBatchSize = 100;
+        /** Upper bound on consecutive full batches drained per scheduled tick (clamped >= 1). */
+        private int relayMaxBatchesPerTick = 20;
+        /** Lease duration (seconds, DB clock) held while a claimed outbox row is PROCESSING. */
+        private int relayLeaseSeconds = 60;
         private long relayFixedDelayMs = 2000;
         private long relayInitialDelayMs = 3000;
         /** A7 audit N3: attempts beyond this mark the row FAILED instead of retrying forever. */
@@ -238,6 +247,10 @@ public class LinkForgeProperties {
         private long relayFixedDelayMs = 2000;
         private long relayInitialDelayMs = 5000;
         private int relayBatchSize = 50;
+        /** Bounded worker-pool concurrency for delivering a claimed webhook batch. */
+        private int relayConcurrency = 8;
+        /** Lease duration (seconds, DB clock) held while a claimed delivery row is PROCESSING. */
+        private int relayLeaseSeconds = 60;
         private int maxAttempts = 8;
         private long backoffBaseSeconds = 10;
         private long backoffMaxSeconds = 3600;

@@ -8,8 +8,18 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDate;
-import java.util.List;
 
+/**
+ * Async-consumer daily aggregate table ({@code lf_click_daily}).
+ *
+ * <p>Retained for consumer-side reconciliation and delivery verification (used by
+ * {@code ClickStatsService.consume}, {@code ClickIdempotencyIT},
+ * {@code ClickLogReconcilerIT}, {@code AbReportIT}, and CI drills
+ * {@code click-reconciliation-drill.sh} / {@code rabbit-migration-drill.sh} /
+ * {@code redirect-baseline.sh}). Public {@code /stats} reads query
+ * {@code lf_click_log} directly for transactional PV/UV consistency, backed by
+ * V23's covering index {@code idx_click_log_link_time_ip (link_id, clicked_at, ip)}.
+ */
 @Mapper
 public interface ClickDailyMapper extends BaseMapper<ClickDaily> {
 
@@ -23,10 +33,4 @@ public interface ClickDailyMapper extends BaseMapper<ClickDaily> {
 
     @Select("SELECT IFNULL(SUM(clicks), 0) FROM lf_click_daily WHERE link_id = #{linkId}")
     long sumClicks(@Param("linkId") Long linkId);
-
-    @Select("SELECT * FROM lf_click_daily WHERE link_id = #{linkId} AND stat_date >= #{from} "
-            + "AND stat_date <= #{to} ORDER BY stat_date")
-    List<ClickDaily> selectRange(@Param("linkId") Long linkId,
-                                 @Param("from") LocalDate from,
-                                 @Param("to") LocalDate to);
 }

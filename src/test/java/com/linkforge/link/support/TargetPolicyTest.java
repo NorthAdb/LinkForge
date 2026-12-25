@@ -2,10 +2,12 @@ package com.linkforge.link.support;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.HashSet;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TargetPolicyTest {
 
@@ -88,5 +90,33 @@ class TargetPolicyTest {
     void asciiHostExtractsTheNormalizedHost() {
         assertEquals("example.com", TargetPolicy.asciiHost("https://Example.com/deep/path?q=1"));
         assertEquals("xn--bcher-kva.test", TargetPolicy.asciiHost("https://xn--bcher-kva.test/x"));
+    }
+
+    @Test
+    void suffixLookupHandlesExactSubdomainSiblingAndLargeSetFast() {
+        Set<String> blockSet = new HashSet<>(60_000);
+        for (int i = 0; i < 50_000; i++) {
+            blockSet.add("phish-" + i + ".invalid");
+        }
+        blockSet.add("bad.com");
+        TargetPolicy.Config largeConfig = new TargetPolicy.Config(Set.copyOf(blockSet), Set.of());
+
+        assertEquals(TargetPolicy.Action.BLOCK, action("https://bad.com/path", largeConfig, true),
+                "exact match must block");
+        assertEquals(TargetPolicy.Action.BLOCK, action("https://a.b.c.bad.com/path", largeConfig, true),
+                "deep subdomain must block");
+        assertEquals(TargetPolicy.Action.ALLOW, action("https://notbad.com/path", largeConfig, true),
+                "sibling domain notbad.com must NOT match bad.com");
+        assertEquals(TargetPolicy.Action.ALLOW, action("https://bad.com.evil.org/path", largeConfig, true),
+                "suffix must anchor at the right end");
+
+        long startNanos = System.nanoTime();
+        for (int i = 0; i < 10_000; i++) {
+            assertEquals(TargetPolicy.Action.ALLOW,
+                    action("https://www.sub.clean-example.org/p/" + i, largeConfig, true));
+        }
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
+        assertTrue(elapsedMs < 3_000,
+                "10,000 O(labels) lookups over 50k domains should finish well under 3s, took " + elapsedMs + "ms");
     }
 }

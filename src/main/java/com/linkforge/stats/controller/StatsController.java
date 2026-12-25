@@ -14,11 +14,13 @@ import com.linkforge.stats.service.ClickStatsService;
 import com.linkforge.stats.support.ClickDimensions;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.util.List;
 import java.util.Set;
@@ -90,19 +92,22 @@ public class StatsController {
         return ApiResponse.ok(clickStatsService.abReport(link.getId(), code, window));
     }
 
-    /** Batch 3b: raw click rows of the window as CSV. Same ownership path as the
-     * clicks detail endpoint; the truncation flag rides a response header. */
+    /** Batch 3b + P2-A: raw click rows of the window streamed directly as CSV.
+     * Same ownership path as the clicks detail endpoint; the truncation flag is
+     * probed upfront and rides the X-Export-Truncated response header. */
     @GetMapping(value = "/api/links/{code}/clicks/export", produces = "text/csv;charset=UTF-8")
-    public ResponseEntity<String> exportClicks(@PathVariable String code,
-                                               @RequestParam(defaultValue = "30") int days) {
+    public ResponseEntity<StreamingResponseBody> exportClicks(@PathVariable String code,
+                                                              @RequestParam(defaultValue = "30") int days) {
         ShortLinkDetail link = shortLinkService.detail(code);
         int window = days < 1 ? 30 : Math.min(days, 90);
-        ClickStatsService.ClicksExport export = clickStatsService.exportClicks(link.getId(), window);
+        ClickStatsService.ClicksExportStream plan = clickStatsService.prepareClicksExport(link.getId(), window);
         ResponseEntity.BodyBuilder body = ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=clicks-" + code + ".csv");
-        if (export.truncated()) {
+        if (plan.truncated()) {
             body.header("X-Export-Truncated", "true");
         }
-        return body.body(export.csv());
+        StreamingResponseBody stream = outputStream -> clickStatsService.writeClicksExport(plan, outputStream);
+        return body.body(stream);
     }
 }

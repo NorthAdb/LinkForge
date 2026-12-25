@@ -60,7 +60,7 @@ public class PinnedHttpSender {
                 .build();
         try (CloseableHttpClient client = HttpClients.custom()
                 .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
-                        .setDnsResolver(new PinnedDnsResolver(uri.getHost(), pinnedAddresses))
+                        .setDnsResolver(new PinnedDnsResolver(normalizeHost(uri.getHost()), pinnedAddresses))
                         .build())
                 .setDefaultRequestConfig(config)
                 .build()) {
@@ -78,15 +78,33 @@ public class PinnedHttpSender {
     }
 
     /**
+     * Strips RFC 3986 IPv6 literal brackets ({@code [2606:4700:4700::1111]} ->
+     * {@code 2606:4700:4700::1111}). {@link URI#getHost()} preserves brackets on IPv6
+     * literals whereas Apache HttpClient passes the unbracketed address to
+     * {@link DnsResolver#resolve(String)}.
+     */
+    static String normalizeHost(String host) {
+        if (host != null && host.length() >= 2 && host.startsWith("[") && host.endsWith("]")) {
+            return host.substring(1, host.length() - 1);
+        }
+        return host;
+    }
+
+    /**
      * Answers every lookup for the pinned host with the pre-validated addresses and
      * refuses every other host, so nothing this client does can trigger a fresh DNS
      * resolution — that is the pin.
      */
-    private record PinnedDnsResolver(String host, InetAddress[] addresses) implements DnsResolver {
+    static record PinnedDnsResolver(String host, InetAddress[] addresses) implements DnsResolver {
+
+        PinnedDnsResolver {
+            host = normalizeHost(host);
+        }
 
         @Override
         public InetAddress[] resolve(String target) throws UnknownHostException {
-            if (!target.equalsIgnoreCase(host)) {
+            String normalizedTarget = normalizeHost(target);
+            if (host == null || normalizedTarget == null || !normalizedTarget.equalsIgnoreCase(host)) {
                 throw new UnknownHostException(target);
             }
             return addresses;

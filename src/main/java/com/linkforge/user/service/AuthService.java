@@ -48,7 +48,7 @@ public class AuthService {
     private static final String DUMMY_PASSWORD_HASH =
             "$2a$10$OtijKa5HELfIAgYmc4N7G.BhQPHpQX6i9tHVy9bfrUv1X.M/kk8em";
 
-    public LoginResponse login(LoginRequest request, HttpServletRequest httpRequest) {
+    public UserAccount login(LoginRequest request, HttpServletRequest httpRequest) {
         LinkForgeProperties.RateLimit limit = properties.getRateLimit();
         RateLimitDecision ipDecision = rateLimiter.acquire(
                 RateLimitKeys.sw(limit.getKeyPrefix(), "login:" + ClientIps.resolve(httpRequest, limit.isTrustXff())),
@@ -82,10 +82,21 @@ public class AuthService {
         if (!tenantOk || !userOk || !passwordOk) {
             throw new BizException(401, "invalid credentials");
         }
-        String token = jwtService.createToken(user.getId(), tenant.getId(), user.getUsername(),
+        return user;
+    }
+
+    /**
+     * Builds the login response AFTER {@link com.linkforge.auth.SessionService#startSession}
+     * has verified under the user row lock that no concurrent password reset, password change,
+     * logout-all, or disable happened during BCrypt.
+     */
+    public LoginResponse buildLoginResponse(UserAccount user, String refreshToken) {
+        Tenant tenant = tenantMapper.selectById(user.getTenantId());
+        String token = jwtService.createToken(user.getId(), user.getTenantId(), user.getUsername(),
                 user.getTokenVersion() == null ? 0 : user.getTokenVersion());
-        LoginResponse response = new LoginResponse(token, user.getId(), tenant.getId(), user.getUsername(),
-                tenant.getName(), user.getTenantRole());
+        LoginResponse response = new LoginResponse(token, user.getId(), user.getTenantId(), user.getUsername(),
+                tenant != null ? tenant.getName() : null, user.getTenantRole());
+        response.setRefreshToken(refreshToken);
         response.setMustChangePassword(
                 user.getMustChangePassword() != null && user.getMustChangePassword() == 1);
         return response;

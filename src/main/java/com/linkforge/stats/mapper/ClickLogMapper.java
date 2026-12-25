@@ -55,9 +55,9 @@ public interface ClickLogMapper extends BaseMapper<ClickLog> {
                                                         @Param("toExclusive") java.time.LocalDateTime toExclusive);
 
     /**
-     * Batch 3b raw export: id-cursor batches inside the window, ascending id
-     * (insertion order). The caller stitches batches and stops at its row cap;
-     * no unbounded select ever runs for an export.
+     * Batch 3b + P2-A raw export: id-cursor batches inside the window, ascending id
+     * (insertion order). The caller streams batches directly to the HTTP output
+     * stream and stops at its row cap; no unbounded select ever runs for an export.
      */
     @Select("SELECT * FROM lf_click_log "
             + "WHERE link_id = #{linkId} AND clicked_at >= #{from} AND clicked_at < #{toExclusive} "
@@ -67,6 +67,20 @@ public interface ClickLogMapper extends BaseMapper<ClickLog> {
                                      @Param("toExclusive") java.time.LocalDateTime toExclusive,
                                      @Param("lastId") long lastId,
                                      @Param("limit") int limit);
+
+    /**
+     * Bounded index-only probe for streaming CSV export: returns {@code 1} if
+     * strictly more than {@code maxRows} rows exist in the window, or {@code null}
+     * otherwise. Lets the controller set {@code X-Export-Truncated} before streaming
+     * begins without buffering rows in memory.
+     */
+    @Select("SELECT 1 FROM lf_click_log "
+            + "WHERE link_id = #{linkId} AND clicked_at >= #{from} AND clicked_at < #{toExclusive} "
+            + "LIMIT 1 OFFSET #{maxRows}")
+    Integer probeExportOverflow(@Param("linkId") Long linkId,
+                                @Param("from") java.time.LocalDateTime from,
+                                @Param("toExclusive") java.time.LocalDateTime toExclusive,
+                                @Param("maxRows") int maxRows);
 
     /**
      * Per-day click counts from the same detail rows as {@link #selectDailyUv}:

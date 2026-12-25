@@ -22,8 +22,10 @@ import static org.mockito.Mockito.doAnswer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 class ConcurrentDisableIT extends AbstractIntegrationTest {
-    @SpyBean
+    @Autowired
     private ShortLinkService links;
+    @SpyBean
+    private ShortLinkCrudService crudService;
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -103,7 +105,7 @@ class ConcurrentDisableIT extends AbstractIntegrationTest {
                 assertTrue(resume.await(20, TimeUnit.SECONDS), "release the paused title request");
             }
             return row;
-        }).when(links).getOwnedLink(code);
+        }).when(crudService).getOwnedLink(code);
     }
 
     @Test
