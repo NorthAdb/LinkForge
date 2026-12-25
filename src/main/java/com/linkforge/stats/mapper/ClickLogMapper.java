@@ -27,11 +27,19 @@ public interface ClickLogMapper extends BaseMapper<ClickLog> {
                                                      @Param("from") java.time.LocalDateTime from,
                                                      @Param("asOf") java.time.LocalDateTime asOf);
 
+    /**
+     * Bounded lookback scan backed by idx_click_log_event_clicked_id
+     * (event_id, clicked_at, id). Walks sync-written rows (event_id IS NULL)
+     * within the lookback window in index order without filesort, skipping any
+     * row already recorded in lf_consumed_event.
+     */
     @Select("SELECT l.* FROM lf_click_log l "
-            + "LEFT JOIN lf_consumed_event c ON c.event_id = CONCAT('log-', l.id) "
-            + "WHERE c.event_id IS NULL AND l.event_id IS NULL "
-            + "ORDER BY l.id LIMIT #{limit}")
-    List<ClickLog> selectUnconsumed(@Param("limit") int limit);
+            + "WHERE l.event_id IS NULL "
+            + "AND l.clicked_at >= #{cutoff} "
+            + "AND NOT EXISTS (SELECT 1 FROM lf_consumed_event c WHERE c.event_id = CONCAT('log-', l.id)) "
+            + "ORDER BY l.clicked_at ASC, l.id ASC LIMIT #{limit}")
+    List<ClickLog> selectUnconsumed(@Param("cutoff") java.time.LocalDateTime cutoff,
+                                    @Param("limit") int limit);
 
     @Select("SELECT COUNT(DISTINCT ip) FROM lf_click_log "
             + "WHERE link_id = #{linkId} AND clicked_at >= #{from} AND clicked_at < #{toExclusive}")

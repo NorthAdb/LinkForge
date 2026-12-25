@@ -19,6 +19,8 @@ import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -48,6 +50,13 @@ public class CodeBloomFilter {
 
     private volatile BloomFilter<String> filter;
     private volatile boolean ready;
+    /**
+     * Concurrent staging set active ONLY while {@link #rebuild(boolean)} is seeding a
+     * local {@code fresh} filter. Every concurrent {@link #put(String)} records into both
+     * the live {@code filter} and this staging set so neither existing codes nor newly
+     * created codes suffer false negatives during or across the atomic swap.
+     */
+    private volatile Set<String> rebuildStaging;
 
     /** D-C2-13: one rebuild at a time per process; overlapping triggers read busy. */
     private final AtomicBoolean rebuilding = new AtomicBoolean();
@@ -127,9 +136,11 @@ public class CodeBloomFilter {
     }
 
     /**
-     * D-C2-10 bypass-then-atomic-swap, mirroring load(): publish the fresh filter first
-     * so concurrent creates put straight into it, then seed from selectAllCodes(); the
-     * swap and the failure restore are single volatile writes.
+     * D-C2-10 double-buffered atomic swap: keep live readers on the existing {@code filter}
+     * while seeding a local {@code fresh} instance from {@code selectAllCodes()}, capture
+     * concurrent {@link #put(String)} calls into a lock-free staging set, replay them into
+     * {@code fresh}, and expose {@code fresh} with a single volatile write only after it is
+     * completely seeded. Failed rebuilds leave the existing live filter untouched.
      */
     private long rebuild(boolean manual) {
         if (!properties.getBloom().isEnabled()) {
@@ -144,29 +155,41 @@ public class CodeBloomFilter {
             }
             return 0;
         }
+        Set<String> staging = ConcurrentHashMap.newKeySet();
         try {
             LinkForgeProperties.Bloom cfg = properties.getBloom();
             BloomFilter<String> fresh = BloomFilter.create(
                     Funnels.stringFunnel(StandardCharsets.UTF_8), cfg.getExpectedInsertions(), cfg.getFpp());
-            // Publish before seeding (same A9 audit S1 reason as load()): a create landing
-            // in the seeding window puts straight into `fresh` instead of being lost.
-            BloomFilter<String> previous = filter;
-            filter = fresh;
+            // Start capturing concurrent puts BEFORE snapshotting the DB so no newly
+            // created code can slip between selectAllCodes() and the atomic swap.
+            rebuildStaging = staging;
             try {
                 List<String> codes = shortLinkMapper.selectAllCodes();
                 for (String code : codes) {
                     fresh.put(code);
                 }
+                for (String code : staging) {
+                    fresh.put(code);
+                }
+                // Atomic swap only after `fresh` is completely seeded.
+                filter = fresh;
                 ready = true;
+                // Replay any concurrent puts that landed during the first replay, then
+                // clear staging and replay once more for writers that saw the staging ref.
+                for (String code : staging) {
+                    fresh.put(code);
+                }
+                rebuildStaging = null;
+                for (String code : staging) {
+                    fresh.put(code);
+                }
                 meterRegistry.counter("linkforge.bloom.rebuild", "result", "ok").increment();
                 log.info("bloom rebuilt with {} codes (expectedInsertions={}, fpp={}, approxSize={})",
                         codes.size(), cfg.getExpectedInsertions(), cfg.getFpp(), fresh.approximateElementCount());
                 return codes.size();
             } catch (Exception ex) {
-                // Restore the pre-rebuild reference; never downgrade a loaded filter to
-                // fail-open (ready stays true unless the old filter was already absent).
-                filter = previous;
-                ready = previous != null;
+                rebuildStaging = null;
+                // Live `filter` was never overwritten; previous filter and `ready` stay intact.
                 meterRegistry.counter("linkforge.bloom.rebuild", "result", "error").increment();
                 if (manual) {
                     // S/N wave (audit N1): the wire message is FIXED — the
@@ -182,6 +205,7 @@ public class CodeBloomFilter {
                 return 0;
             }
         } finally {
+            rebuildStaging = null;
             rebuilding.set(false);
         }
     }
@@ -195,14 +219,32 @@ public class CodeBloomFilter {
         if (!properties.getBloom().isEnabled() || !ready || current == null) {
             return true;
         }
-        return current.mightContain(code);
+        if (current.mightContain(code)) {
+            return true;
+        }
+        Set<String> staging = rebuildStaging;
+        return staging != null && staging.contains(code);
     }
 
     /** Records a freshly created code; a no-op while the filter is absent (fail-open state). */
     public void put(String code) {
+        Set<String> staging = rebuildStaging;
+        if (staging != null) {
+            staging.add(code);
+        }
         BloomFilter<String> current = filter;
         if (current != null) {
             current.put(code);
+        }
+        // Re-check after writing to `current` so a put racing with rebuild start or swap
+        // is captured in the newly installed staging set / swapped filter too.
+        Set<String> stagingAfter = rebuildStaging;
+        if (stagingAfter != null && stagingAfter != staging) {
+            stagingAfter.add(code);
+        }
+        BloomFilter<String> after = filter;
+        if (after != null && after != current) {
+            after.put(code);
         }
     }
 

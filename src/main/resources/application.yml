@@ -122,13 +122,14 @@ linkforge:
   # invalidate broadcast in wave C. false = no subscriptions, no publishes.
   cache-bus-enabled: ${LINKFORGE_CACHE_BUS_ENABLED:true}
   singleflight:
-    # Merge in-flight routing snapshot queries for the same short code and version.
-    # Each redirect checks the current row independently. Timed-out followers query the same snapshot.
+    # Coalesce cold-miss routing snapshot queries for the same (linkId, linkVersion).
+    # Warm redirects hit the immutable RoutingSnapshotCache L1 directly with zero DB queries.
     enabled: ${LINKFORGE_SINGLEFLIGHT_ENABLED:true}
     wait-timeout-ms: ${LINKFORGE_SINGLEFLIGHT_WAIT_TIMEOUT_MS:500}
   l1:
-    # B8: process-local Caffeine cache of URL strings in front of Redis. A hit saves
-    # a Redis round-trip only — the DB row is still read per request for status.
+    # Process-local Caffeine L1 caches (routing snapshots keyed by (linkId, linkVersion)
+    # with 10m idle TTL + short-TTL URL hint cache). A hit on the URL cache also skips
+    # the Redis absent probe; row status/expiry/password remain DB-authoritative.
     enabled: ${LINKFORGE_L1_ENABLED:true}
     maximum-size: ${LINKFORGE_L1_MAXIMUM_SIZE:10000}
     ttl-seconds: ${LINKFORGE_L1_TTL_SECONDS:10}
@@ -172,6 +173,7 @@ linkforge:
     relay-max-attempts: ${LINKFORGE_MQ_RELAY_MAX_ATTEMPTS:30}
     reconcile-fixed-delay-ms: ${LINKFORGE_MQ_RECONCILE_FIXED_DELAY_MS:30000}
     reconcile-initial-delay-ms: ${LINKFORGE_MQ_RECONCILE_INITIAL_DELAY_MS:15000}
+    reconcile-lookback-hours: ${LINKFORGE_MQ_RECONCILE_LOOKBACK_HOURS:168}
   bootstrap:
     enabled: ${LINKFORGE_BOOTSTRAP_ENABLED:true}
     tenant-name: ${LINKFORGE_BOOTSTRAP_TENANT:demo}

@@ -131,6 +131,72 @@ class ApiKeyIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void apiKeyCannotInvokeLogoutAllOrChangePassword() throws Exception {
+        String tenantName = unique("akauth");
+        String username = unique("u");
+        String oldPass = "it-pass-123456";
+        String newPass = "new-pass-123456";
+
+        var reg = postJson("/api/auth/register", om.writeValueAsString(Map.of(
+                "tenantName", tenantName, "username", username, "password", oldPass)), null);
+        assertEquals(200, reg.getStatusCode().value(), reg.getBody());
+        String accessA = body(reg).path("data").path("token").asText();
+
+        var loginB = postJson("/api/auth/login", om.writeValueAsString(Map.of(
+                "tenantName", tenantName, "username", username, "password", oldPass)), null);
+        assertEquals(200, loginB.getStatusCode().value(), loginB.getBody());
+        String accessB = body(loginB).path("data").path("token").asText();
+        String refreshB = body(loginB).path("data").path("refreshToken").asText();
+
+        String key = createKey(accessA, "no-auth-mutation", null);
+
+        // API key cannot call logout-all and must not revoke any session
+        var keyLogoutAll = postJsonWithKey("/api/auth/logout-all", "{}", key);
+        assertEquals(403, keyLogoutAll.getStatusCode().value(), keyLogoutAll.getBody());
+        assertEquals(403, body(keyLogoutAll).path("code").asInt());
+        assertEquals("forbidden", body(keyLogoutAll).path("message").asText());
+        assertEquals(200, get("/api/links?page=1&size=1", accessA).getStatusCode().value(),
+                "rejected API-key logout-all must not revoke existing access tokens");
+        assertEquals(200, get("/api/links?page=1&size=1", accessB).getStatusCode().value());
+        var stillRefreshable = postJson("/api/auth/refresh",
+                om.writeValueAsString(Map.of("refreshToken", refreshB)), null);
+        assertEquals(200, stillRefreshable.getStatusCode().value(), stillRefreshable.getBody());
+
+        // API key cannot call change-password even with valid credentials
+        var keyChangePass = postJsonWithKey("/api/auth/change-password", om.writeValueAsString(Map.of(
+                "currentPassword", oldPass, "newPassword", newPass)), key);
+        assertEquals(403, keyChangePass.getStatusCode().value(), keyChangePass.getBody());
+        assertEquals(403, body(keyChangePass).path("code").asInt());
+        assertEquals("forbidden", body(keyChangePass).path("message").asText());
+        assertEquals(200, postJson("/api/auth/login", om.writeValueAsString(Map.of(
+                "tenantName", tenantName, "username", username, "password", oldPass)), null)
+                .getStatusCode().value(), "old password must remain intact");
+        assertEquals(401, postJson("/api/auth/login", om.writeValueAsString(Map.of(
+                "tenantName", tenantName, "username", username, "password", newPass)), null)
+                .getStatusCode().value(), "new password must not take effect");
+
+        // Unauthenticated callers receive 401 on both endpoints
+        assertEquals(401, postJson("/api/auth/logout-all", "{}", null).getStatusCode().value());
+        assertEquals(401, postJson("/api/auth/change-password", om.writeValueAsString(Map.of(
+                "currentPassword", oldPass, "newPassword", newPass)), null).getStatusCode().value());
+
+        // Interactive JWT (ROLE_USER) continues to succeed on both endpoints
+        assertEquals(200, postJson("/api/auth/logout-all", "{}", accessA).getStatusCode().value());
+        assertEquals(401, get("/api/links?page=1&size=1", accessA).getStatusCode().value(),
+                "JWT logout-all must revoke the caller's access token");
+
+        var freshLogin = postJson("/api/auth/login", om.writeValueAsString(Map.of(
+                "tenantName", tenantName, "username", username, "password", oldPass)), null);
+        assertEquals(200, freshLogin.getStatusCode().value(), freshLogin.getBody());
+        String freshAccess = body(freshLogin).path("data").path("token").asText();
+        assertEquals(200, postJson("/api/auth/change-password", om.writeValueAsString(Map.of(
+                "currentPassword", oldPass, "newPassword", newPass)), freshAccess).getStatusCode().value());
+        assertEquals(200, postJson("/api/auth/login", om.writeValueAsString(Map.of(
+                "tenantName", tenantName, "username", username, "password", newPass)), null)
+                .getStatusCode().value());
+    }
+
+    @Test
     void perKeyMinuteQuotaReturns429WithRetryAfterAndSpareOthers() throws Exception {
         String token = registerForToken();
         String tiny = createKey(token, "tiny", 3);

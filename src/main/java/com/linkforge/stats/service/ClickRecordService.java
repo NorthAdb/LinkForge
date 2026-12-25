@@ -40,7 +40,7 @@ public class ClickRecordService {
     @Transactional
     public void recordClick(ShortLink link, HttpServletRequest request, String variant) {
         LocalDateTime now = LocalDateTime.now();
-        String ip = ClientIps.resolve(request, properties.getRateLimit().isTrustXff());
+        String ip = truncate(ClientIps.resolve(request, properties.getRateLimit().isTrustXff()), 64);
         String ua = truncate(request.getHeader("User-Agent"), 512);
         String referer = truncate(request.getHeader("Referer"), 512);
 

@@ -49,6 +49,19 @@ class LinkAccessTokenTest {
     }
 
     @Test
+    void malformedBase64SignatureReturnsFalseWithoutThrowing() {
+        LinkAccessTokens t = tokens("test-secret-at-least-32-characters-long!!", 3600);
+        assertFalse(t.validate("9999999999.!", 42L, "AbC123", HASH_A),
+                "illegal base64url character must return false, never throw 500");
+        assertFalse(t.validate("9999999999.not+valid/base64==", 42L, "AbC123", HASH_A),
+                "non-url-safe base64 must return false");
+        assertFalse(t.validate("9999999999.a", 42L, "AbC123", HASH_A),
+                "truncated base64 quantum must return false");
+        assertFalse(t.validate("9999999999.abc.def", 42L, "AbC123", HASH_A),
+                "extra dot in signature segment must return false");
+    }
+
+    @Test
     void expiredCookiesAreRejected() {
         LinkAccessTokens t = tokens("test-secret-at-least-32-characters-long!!", 1);
         String cookie = t.issue(42L, "AbC123", HASH_A);

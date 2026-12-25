@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.doAnswer;
@@ -110,6 +111,7 @@ class SingleFlightRedirectIT extends AbstractIntegrationTest {
     @Test
     void mergeDisabledEveryRequestReadsItsOwnSnapshot() throws Exception {
         properties.getSingleFlight().setEnabled(false);
+        properties.getL1().setEnabled(false);
         try {
             String token = registerForToken();
             String code = createLink(token, "https://example.com/sf-off");
@@ -138,8 +140,43 @@ class SingleFlightRedirectIT extends AbstractIntegrationTest {
             assertEquals(0.0, counter("linkforge.singleflight.loads") - loads0,
                     "disabled merger must not count leads");
         } finally {
+            properties.getL1().setEnabled(true);
             properties.getSingleFlight().setEnabled(true);
         }
+    }
+
+    @Test
+    void warmRedirectsHitImmutableSnapshotL1AndUnknownCodesSkipMysql() throws Exception {
+        String token = registerForToken();
+        String code = createLink(token, "https://example.com/sf-warm");
+        spySnapshotReads(0);
+
+        String missing = unique("no-db");
+        assertEquals(404, get("/r/" + missing, null).getStatusCode().value());
+        verify(rowLoader, never()).load(missing);
+
+        double hit0 = meterRegistry.find("linkforge.snapshot.l1").tag("result", "hit").counter() == null
+                ? 0.0 : meterRegistry.find("linkforge.snapshot.l1").tag("result", "hit").counter().count();
+        assertEquals(302, get("/r/" + code, null).getStatusCode().value());
+        assertEquals(1, snapshotReads.get(), "cold v1 redirect loads immutable snapshot once");
+
+        for (int i = 0; i < 8; i++) {
+            assertEquals(302, get("/r/" + code, null).getStatusCode().value());
+        }
+        assertEquals(1, snapshotReads.get(), "warm v1 redirects must serve snapshot from L1 with zero DB reads");
+        double hitAfterV1 = meterRegistry.find("linkforge.snapshot.l1").tag("result", "hit").counter().count();
+        assertEquals(8.0, hitAfterV1 - hit0, "every warm redirect hits the immutable snapshot L1");
+
+        var patched = patchJson("/api/links/" + code,
+                "{\"expectedVersion\":1,\"originalUrl\":\"https://example.com/sf-warm-v2\"}", token);
+        assertEquals(200, patched.getStatusCode().value(), patched.getBody());
+
+        assertEquals(302, get("/r/" + code, null).getStatusCode().value());
+        assertEquals(2, snapshotReads.get(), "bumped v2 misses L1 once and loads the new immutable snapshot");
+        for (int i = 0; i < 4; i++) {
+            assertEquals(302, get("/r/" + code, null).getStatusCode().value());
+        }
+        assertEquals(2, snapshotReads.get(), "warm v2 redirects hit L1 with zero extra DB reads");
     }
 
     @Test

@@ -143,4 +143,50 @@ class CodeBloomFilterTest {
         assertTrue(bloom.mightContain("abc1234"), "the restored filter keeps its codes");
         assertEquals(1.0, meters.get("linkforge.bloom.rebuild").tag("result", "error").counter().count());
     }
+
+    @Test
+    void rebuildNeverReturnsFalseForExistingOrConcurrentlyAddedCodes() throws Exception {
+        CountDownLatch reachedSeed = new CountDownLatch(1);
+        CountDownLatch releaseSeed = new CountDownLatch(1);
+        when(mapper.selectAllCodes())
+                .thenReturn(List.of("existing-1", "existing-2"))
+                .thenAnswer(inv -> {
+                    reachedSeed.countDown();
+                    releaseSeed.await(5, TimeUnit.SECONDS);
+                    return List.of("existing-1", "existing-2", "from-db");
+                });
+        bloom.load();
+        assertTrue(bloom.isReady());
+
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            Future<Long> rebuilding = worker.submit(bloom::rebuildManual);
+            assertTrue(reachedSeed.await(5, TimeUnit.SECONDS), "rebuild must reach selectAllCodes");
+
+            // While rebuild is still seeding the local filter, live readers must stay on
+            // the previous filter — never seeing an empty fresh filter.
+            assertTrue(bloom.mightContain("existing-1"),
+                    "existing code must never read false mid-rebuild");
+            assertTrue(bloom.mightContain("existing-2"),
+                    "existing code must never read false mid-rebuild");
+
+            // A concurrent create landing mid-rebuild must be visible both immediately
+            // and after the atomic swap completes.
+            bloom.put("concurrent-mid-rebuild");
+            assertTrue(bloom.mightContain("concurrent-mid-rebuild"),
+                    "concurrently added code must be positive immediately mid-rebuild");
+
+            releaseSeed.countDown();
+            assertEquals(3L, rebuilding.get(5, TimeUnit.SECONDS));
+
+            assertTrue(bloom.mightContain("existing-1"), "existing code survives atomic swap");
+            assertTrue(bloom.mightContain("existing-2"), "existing code survives atomic swap");
+            assertTrue(bloom.mightContain("from-db"), "newly seeded DB code is positive after swap");
+            assertTrue(bloom.mightContain("concurrent-mid-rebuild"),
+                    "concurrently added mid-rebuild code must not be lost across swap");
+        } finally {
+            releaseSeed.countDown();
+            worker.shutdownNow();
+        }
+    }
 }

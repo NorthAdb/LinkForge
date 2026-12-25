@@ -172,6 +172,8 @@ public class LinkForgeProperties {
         private long relayInitialDelayMs = 3000;
         /** A7 audit N3: attempts beyond this mark the row FAILED instead of retrying forever. */
         private int relayMaxAttempts = 30;
+        /** Lookback window (hours) for ClickLogReconciler so it never full-scans historical lf_click_log rows. */
+        private int reconcileLookbackHours = 168;
     }
 
     @Data

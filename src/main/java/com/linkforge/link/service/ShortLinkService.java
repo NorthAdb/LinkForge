@@ -38,6 +38,7 @@ import com.linkforge.link.support.LinkTags;
 import com.linkforge.link.support.LinkValidations;
 import com.linkforge.link.support.MatchRule;
 import com.linkforge.link.support.PhishingPolicy;
+import com.linkforge.link.support.RoutingSnapshotCache;
 import com.linkforge.link.support.ShortCodes;
 import com.linkforge.link.support.ShortLinkRowLoader;
 import com.linkforge.link.support.SingleFlight;
@@ -124,6 +125,7 @@ public class ShortLinkService {
     private final SingleFlight<String, Snapshot> singleFlight;
     private final ShortLinkRowLoader rowLoader;
     private final UrlLocalCache urlLocalCache;
+    private final RoutingSnapshotCache routingSnapshotCache;
     private final ClickFilter clickFilter;
     private final PhishingPolicy phishingPolicy;
     private final LinkAccessTokens linkAccessTokens;
@@ -491,10 +493,9 @@ public class ShortLinkService {
     private PageResponse<ShortLinkDetail> pageOwn(AuthUser user, long current, long pageSize,
                                                   String keyword, String tag) {
         LambdaQueryWrapper<ShortLink> query = new LambdaQueryWrapper<ShortLink>()
+                .eq(ShortLink::getTenantId, user.getTenantId())
                 .orderByDesc(ShortLink::getId);
-        if (isTenantWide(user)) {
-            query.eq(ShortLink::getTenantId, user.getTenantId());
-        } else {
+        if (!isTenantWide(user)) {
             query.eq(ShortLink::getCreatedBy, user.getUserId());
         }
         applyFilters(query, keyword, tag);
@@ -1138,10 +1139,11 @@ public class ShortLinkService {
             throw new RateLimitedException(decision.retryAfterSeconds());
         }
 
-        ShortLink link = activeLink(code);
+        ActiveLink resolved = activeLink(code, true);
+        ShortLink link = resolved.link();
         String originalUrl = link.getOriginalUrl();
         requireRenderableTarget(originalUrl);
-        refreshUrlHints(code, originalUrl);
+        syncUrlCache(code, originalUrl, resolved.cachedUrl());
 
         // B9 gate on the ROW's target (row-authoritative, D-Bw345-21): a stale cache
         // entry must never mask what the DB says the link points at today.
@@ -1173,18 +1175,35 @@ public class ShortLinkService {
         return warning == null ? new RedirectOutcome.Redirect(link, target, picked.getVariantKey()) : warning;
     }
 
-    private ShortLink activeLink(String code) {
+    private record ActiveLink(ShortLink link, String cachedUrl) {
+    }
+
+    private ActiveLink activeLink(String code, boolean checkUrlL1) {
+        // A9: a negative Bloom answer is authoritative (code never created) — 404
+        // before touching MySQL or Redis. False positives fall through below.
+        if (!codeBloom.mightContain(code)) {
+            meterRegistry.counter("linkforge.bloom.rejected").increment();
+            throw new BizException(404, "short link not found");
+        }
+        // On redirects, check the process-local URL L1 first: a warm hit avoids both
+        // the Redis absent probe and any post-DB L2 round-trip while still checking
+        // the authoritative DB row below for status/expiry/password/version.
+        String cachedUrl = checkUrlL1 ? urlLocalCache.getIfPresent(code) : null;
+        if (cachedUrl == null || cachedUrl.isBlank()) {
+            // B7 negative cache: stop repeat misses (deleted codes, Bloom false
+            // positives, or Bloom disabled) before hitting MySQL.
+            if (absentKnown(code)) {
+                meterRegistry.counter("linkforge.cache.absent.hit").increment();
+                throw new BizException(404, "short link not found");
+            }
+        }
         ShortLink link = rowLoader.load(code);
         if (link == null) {
-            // Bloom and Redis can miss a creation or hold a stale negative entry.
-            // They describe the miss only after MySQL confirms it.
-            if (!codeBloom.mightContain(code)) {
-                meterRegistry.counter("linkforge.bloom.rejected").increment();
-            } else if (absentKnown(code)) {
-                meterRegistry.counter("linkforge.cache.absent.hit").increment();
-            } else {
-                markAbsent(code);
+            if (cachedUrl != null) {
+                // Self-heal stale L1 if a remote delete invalidate was dropped.
+                urlLocalCache.invalidate(code);
             }
+            markAbsent(code);
             throw new BizException(404, "short link not found");
         }
         if (link.getStatus() == null || link.getStatus() != 1) {
@@ -1193,12 +1212,17 @@ public class ShortLinkService {
         if (link.getExpireAt() != null && link.getExpireAt().isBefore(LocalDateTime.now())) {
             throw new BizException(410, "short link expired");
         }
-        return link;
+        return new ActiveLink(link, cachedUrl);
     }
 
-    private void refreshUrlHints(String code, String originalUrl) {
-        String cached = urlLocalCache.getIfPresent(code);
-        if (Objects.equals(cached, originalUrl)) {
+    /**
+     * Reconciles the short-TTL URL L1 without redundant post-DB Redis traffic: warm L1
+     * hits return immediately with zero Redis RTT, and L1-disabled mode skips post-DB
+     * L2 calls completely. Only an L1 miss (while L1 is enabled) or a stale L1 mismatch
+     * consults Redis L2 and backfills L1.
+     */
+    private void syncUrlCache(String code, String originalUrl, String cached) {
+        if (Objects.equals(cached, originalUrl) || !properties.getL1().isEnabled()) {
             return;
         }
         if (cached == null || cached.isBlank()) {
@@ -1243,8 +1267,7 @@ public class ShortLinkService {
     }
 
     private LinkVariant pickVariant(ShortLink link, HttpServletRequest request) {
-        String flightKey = link.getCode() + ":" + link.getLinkVersion();
-        Snapshot snapshot = singleFlight.run(flightKey, () -> versionHistory.routingSnapshot(link));
+        Snapshot snapshot = loadRoutingSnapshot(link);
         if (snapshot.variants().isEmpty()) {
             return null;
         }
@@ -1255,6 +1278,31 @@ public class ShortLinkService {
                 MatchRule.primaryTag(request.getHeader("Accept-Language")),
                 Instant.now());
         return VariantPicker.pick(candidates, ThreadLocalRandom.current()::nextDouble);
+    }
+
+    /**
+     * Immutable {@code (linkId, linkVersion)} snapshots are served from Caffeine L1 on
+     * warm redirects (zero DB queries to {@code lf_link_version}) and coalesced via
+     * {@link SingleFlight} on cold misses.
+     */
+    private Snapshot loadRoutingSnapshot(ShortLink link) {
+        RoutingSnapshotCache.Key cacheKey = link.getId() != null && link.getLinkVersion() != null
+                ? new RoutingSnapshotCache.Key(link.getId(), link.getLinkVersion())
+                : null;
+        if (cacheKey != null) {
+            Snapshot cached = routingSnapshotCache.getIfPresent(cacheKey);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        String flightKey = link.getCode() + ":" + link.getLinkVersion();
+        return singleFlight.run(flightKey, () -> {
+            Snapshot loaded = versionHistory.routingSnapshot(link);
+            if (cacheKey != null) {
+                routingSnapshotCache.put(cacheKey, loaded);
+            }
+            return loaded;
+        });
     }
 
     private static List<LinkVariant> routeVariants(Snapshot snapshot) {
@@ -1299,7 +1347,7 @@ public class ShortLinkService {
      * (D-Bw345-34). Success issues the signed cookie; the caller renders the response.
      */
     public UnlockResult unlock(String code, String password, HttpServletRequest request) {
-        ShortLink link = activeLink(code);
+        ShortLink link = activeLink(code, false).link();
         LinkForgeProperties.LinkAccess cfg = properties.getLinkAccess();
         LinkForgeProperties.RateLimit rl = properties.getRateLimit();
         String ip = ClientIps.resolve(request, rl.isTrustXff());
@@ -1444,7 +1492,8 @@ public class ShortLinkService {
             }
             return link;
         }
-        if (link == null || link.getCreatedBy() == null || !link.getCreatedBy().equals(user.getUserId())) {
+        if (link == null || !Objects.equals(link.getTenantId(), user.getTenantId())
+                || link.getCreatedBy() == null || !link.getCreatedBy().equals(user.getUserId())) {
             throw new BizException(404, "short link not found");
         }
         return link;

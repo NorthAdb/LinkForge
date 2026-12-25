@@ -68,7 +68,12 @@ public class LinkAccessTokens {
         if (exp <= epochSecond()) {
             return false;
         }
-        byte[] provided = Base64.getUrlDecoder().decode(cookieValue.substring(dot + 1));
+        byte[] provided;
+        try {
+            provided = Base64.getUrlDecoder().decode(cookieValue.substring(dot + 1));
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
         byte[] expected = hmacSha256(hmacKey,
                 payload(linkId, code, exp, pwdVer(passwordHash)).getBytes(StandardCharsets.UTF_8));
         return MessageDigest.isEqual(provided, expected);

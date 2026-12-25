@@ -23,7 +23,8 @@ class LinkVersionMigrationIT {
                 .withUrlParam("allowPublicKeyRetrieval", "true")
                 .withUrlParam("useSSL", "false")
                 .withTmpFs(Map.of("/var/lib/mysql", "rw"))
-                .withStartupTimeout(Duration.ofMinutes(4))) {
+                .withStartupTimeout(Duration.ofMinutes(4))
+                .withConnectTimeoutSeconds(240)) {
             mysql.start();
             var source = new DriverManagerDataSource(mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword());
             var jdbc = new JdbcTemplate(source);

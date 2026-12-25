@@ -42,8 +42,10 @@ class FlywayBaselineIT {
             .withUrlParam("allowPublicKeyRetrieval", "true")
             .withUrlParam("useSSL", "false")
             .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci")
+            .withTmpFs(Map.of("/var/lib/mysql", "rw"))
             .withInitScript("db/schema.sql")
-            .withStartupTimeout(java.time.Duration.ofMinutes(4));
+            .withStartupTimeout(java.time.Duration.ofMinutes(4))
+            .withConnectTimeoutSeconds(240);
 
     static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
             .withExposedPorts(6379);

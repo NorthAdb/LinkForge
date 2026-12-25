@@ -68,7 +68,7 @@ public class SingleFlight<K, V> {
                 V value = loader.get();
                 mine.complete(value);
                 return value;
-            } catch (RuntimeException ex) {
+            } catch (Throwable ex) {
                 mine.completeExceptionally(ex);
                 throw ex;
             } finally {

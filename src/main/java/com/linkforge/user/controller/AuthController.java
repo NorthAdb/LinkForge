@@ -86,13 +86,16 @@ public class AuthController {
         return ApiResponse.ok();
     }
 
-    /** /api/auth/** is permitAll at the filter chain, so the endpoints that do
-     * need a caller enforce it here (an absent UserContext means the JWT filter
-     * set no authentication: no token, or a token that failed its DB recheck). */
+    /** /api/auth/logout-all and /api/auth/change-password require ROLE_USER at
+     * the filter chain; this check is defense-in-depth so neither unauthenticated
+     * callers nor API-key principals can mutate sessions or passwords. */
     private AuthUser requireUser() {
         AuthUser user = UserContext.get();
         if (user == null) {
             throw new BizException(401, "unauthorized");
+        }
+        if (user.getApiKeyScope() != null) {
+            throw new BizException(403, "forbidden");
         }
         return user;
     }

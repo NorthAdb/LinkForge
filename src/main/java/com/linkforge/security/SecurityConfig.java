@@ -39,6 +39,10 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers("/actuator/health", "/api/health").permitAll()
+                            // Session- and credential-mutating endpoints require an interactive JWT (ROLE_USER);
+                            // placed before /api/auth/** permitAll so API keys (ROLE_API_KEY) get 403 and
+                            // unauthenticated requests get 401.
+                            .requestMatchers("/api/auth/logout-all", "/api/auth/change-password").hasRole("USER")
                             .requestMatchers("/api/auth/**").permitAll()
                             .requestMatchers(HttpMethod.GET, "/r/**").permitAll()
                             .requestMatchers(HttpMethod.HEAD, "/r/**").permitAll()

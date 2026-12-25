@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -17,11 +18,17 @@ import java.util.List;
  * Replay uses the same deterministic "log-{id}" eventIds as the outbox path, so rows
  * already counted are skipped and each click counts exactly once. Detail rows the
  * consumer backfilled carry their UUID eventId and are excluded by the scan.
+ *
+ * <p>The scan is bounded by {@code linkforge.mq.reconcile-lookback-hours} (default 168h / 7 days)
+ * so multi-month historical tables are never full-scanned.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class ClickLogReconciler {
+
+    static final int DEFAULT_LOOKBACK_HOURS = 168;
+    static final int BATCH_LIMIT = 500;
 
     private final ClickLogMapper clickLogMapper;
     private final ClickStatsService clickStatsService;
@@ -34,7 +41,12 @@ public class ClickLogReconciler {
             return;
         }
         try {
-            List<ClickLog> pending = clickLogMapper.selectUnconsumed(500);
+            int lookbackHours = properties.getMq().getReconcileLookbackHours();
+            if (lookbackHours <= 0) {
+                lookbackHours = DEFAULT_LOOKBACK_HOURS;
+            }
+            LocalDateTime cutoff = LocalDateTime.now().minusHours(lookbackHours);
+            List<ClickLog> pending = clickLogMapper.selectUnconsumed(cutoff, BATCH_LIMIT);
             for (ClickLog row : pending) {
                 try {
                     clickStatsService.consume(new ClickEvent(

@@ -27,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -58,7 +59,6 @@ class TwoInstanceRedirectIT extends AbstractIntegrationTest {
                         "--spring.rabbitmq.host=" + RABBIT.getHost(),
                         "--spring.rabbitmq.port=" + RABBIT.getMappedPort(5672),
                         "--spring.rabbitmq.username=linkforge", "--spring.rabbitmq.password=linkforge_pass",
-                        "--linkforge.cache-bus-enabled=false",
                         "--linkforge.rate-limit.key-prefix=linkforge:rl:it-route-peer:",
                         "--linkforge.phishing.block-domains=blocked.example.com");
         peerUrl = "http://localhost:" + peer.getWebServer().getPort();
@@ -72,12 +72,16 @@ class TwoInstanceRedirectIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void missesCreationAndDisableNotificationsButReadsCommittedState() throws Exception {
+    void peerLearnsCreationViaCacheBusClearsAbsentAndReadsCommittedDisable() throws Exception {
         String token = registerForToken();
         String target = "https://example.com/two-instance";
-        String code = createLink(token, target);
-        assertFalse(peer.getBean(CodeBloomFilter.class).mightContain(code), "B missed the creation");
-        redis.opsForValue().set("linkforge:absent:" + code, "1", Duration.ofMinutes(1));
+        String customCode = "tw" + Long.toString(System.nanoTime(), 36);
+        // Simulate a prior negative cache entry before the custom code was created.
+        redis.opsForValue().set("linkforge:absent:" + customCode, "1", Duration.ofMinutes(1));
+        assertFalse(peer.getBean(CodeBloomFilter.class).mightContain(customCode), "code does not exist yet");
+
+        String code = createCustomLink(token, customCode, target);
+        awaitPeerBloom(code);
         assertLocation(target, peerGet(code, null));
         assertEquals(200, postJson("/api/links/" + code + "/disable", "{}", token).getStatusCode().value());
         assertEquals(404, peerGet(code, null).statusCode());
@@ -129,6 +133,7 @@ class TwoInstanceRedirectIT extends AbstractIntegrationTest {
         String oldTarget = "https://example.com/old";
         String newTarget = "https://example.com/current";
         String code = createLink(token, oldTarget);
+        awaitPeerBloom(code);
         assertLocation(oldTarget, peerGet(code, null));
         var loaded = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -169,6 +174,7 @@ class TwoInstanceRedirectIT extends AbstractIntegrationTest {
                 """, token);
         assertEquals(200, created.getStatusCode().value(), created.getBody());
         String code = body(created).path("data").path("code").asText();
+        awaitPeerBloom(code);
         String staleCookie = unlockCookie(code, "password-old");
         assertLocation("https://example.com/protected", peerGet(code, staleCookie));
         assertEquals(200, patchJson("/api/links/" + code,
@@ -189,6 +195,7 @@ class TwoInstanceRedirectIT extends AbstractIntegrationTest {
                 """, token);
         assertEquals(200, created.getStatusCode().value());
         String code = body(created).path("data").path("code").asText();
+        awaitPeerBloom(code);
         assertLocation("https://example.com/first", peerGet(code, null));
         var edited = patchJson("/api/links/" + code, """
                 {"expectedVersion":1,"variants":[
@@ -225,6 +232,11 @@ class TwoInstanceRedirectIT extends AbstractIntegrationTest {
         var response = unlock(code, password);
         assertEquals(303, response.statusCode(), response.body());
         return response.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+    }
+
+    private void awaitPeerBloom(String code) {
+        CodeBloomFilter peerBloom = peer.getBean(CodeBloomFilter.class);
+        await().atMost(Duration.ofSeconds(10)).until(() -> peerBloom.mightContain(code));
     }
 
     private void assertLocation(String expected, HttpResponse<?> response) {

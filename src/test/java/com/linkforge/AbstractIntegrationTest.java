@@ -41,7 +41,9 @@ public abstract class AbstractIntegrationTest {
             // once the suite grew one more context (A9 BloomRedirectIT).
             .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci",
                     "--max-connections=500")
-            .withStartupTimeout(java.time.Duration.ofMinutes(4));
+            .withTmpFs(java.util.Map.of("/var/lib/mysql", "rw"))
+            .withStartupTimeout(java.time.Duration.ofMinutes(4))
+            .withConnectTimeoutSeconds(240);
 
     protected static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
             .withExposedPorts(6379);
