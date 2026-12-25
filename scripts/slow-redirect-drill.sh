@@ -10,6 +10,12 @@ slow_db_waiters() {
 run_slow_redirect() {
   local table=${SLOW_DB_TABLE:-lf_link_version} lock_pid lock_session load_pid before code i
   [[ "$table" == lf_short_link || "$table" == lf_link_version ]]
+  if [[ "$table" == lf_link_version ]]; then
+    # Cold-miss SingleFlight drill: warm RoutingSnapshotCache L1 serves lf_link_version
+    # from memory with zero DB reads, so default L1 off to exercise SingleFlight
+    # coalescing and timeout amplification against the locked table.
+    LINKFORGE_L1_ENABLED=${LINKFORGE_L1_ENABLED:-false}
+  fi
   start_app true
   sql "CREATE USER 'linkforge_b'@'%' IDENTIFIED BY '$password'; GRANT ALL ON linkforge.* TO 'linkforge_b'@'%'"
   start_app true "" "$app_b" app-b linkforge_b
@@ -24,7 +30,7 @@ run_slow_redirect() {
   lock_ready() { [[ $(sql "SELECT IS_USED_LOCK('fixture_slow_redirect')") =~ ^[0-9]+$ ]]; }
   wait_for 5 lock_ready
   lock_session=$(sql "SELECT IS_USED_LOCK('fixture_slow_redirect')")
-  echo "locked_table=$table applications=2 client_concurrency=32 HEAD_requests=32 singleflight_timeout_ms=500"
+  echo "locked_table=$table l1_enabled=${LINKFORGE_L1_ENABLED:-true} applications=2 client_concurrency=32 HEAD_requests=32 singleflight_timeout_ms=500"
   DRIVER_BASE_URL_B=http://app-b:8080 MEASURE_POOL=1 driver load "$code" HEAD 32 32 &
   load_pid=$!
 
